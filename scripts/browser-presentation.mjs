@@ -12,7 +12,7 @@ import {V2_RULES,PHASE,SUIT} from '../src/constants.js';
 import {pieceIcon} from '../src/presentation.js';
 import {publishedUndoFixture} from '../test-support/published-undo.js';
 import {cloneForStorage} from '../src/rooms.js';
-import {forcePhase,giveResource} from '../tests/helpers.js';
+import {forcePhase,giveResource,must} from '../tests/helpers.js';
 
 const require=createRequire(import.meta.url);
 let playwright;
@@ -90,9 +90,11 @@ try {
   while(state.status==='SETUP'){const result=dispatch(state,{type:'CHOOSE_SOVEREIGN',player:state.current_actor,noble_id:state.sovereign_pool_ids[0]});assert.equal(result.ok,true);state=result.state;}
   forcePhase(state,PHASE.MOBILIZE);state.event_log=[];state.event_sequence=0;
   for(const [index,player] of Object.keys(state.players).entries())for(const suit of Object.values(SUIT))for(const value of (index<2?[4,7,9]:[3,6,8]))giveResource(state,player,suit,value);
-  recordEvent(state,'ActorPassed',{player:'WHITE',phase:PHASE.MOBILIZE,automatic:false});state.current_actor='BLACK';
   const spades=state.players.BLACK.resource_hand_ids.filter(id=>state.resources_by_id[id].suit===SUIT.SPADES);
-  recordEvent(state,'ResourceCardsTapped',{player:'BLACK',suit:SUIT.SPADES,card_ids:spades,value:spades.reduce((n,id)=>n+state.resources_by_id[id].face_value,0)});
+  recordEvent(state,'HarvestCardKept',{player:'BLACK',unit_id:'U-B-001',kept_card_id:spades.at(-1),returned_card_ids:[],counter_sources:['VASSAL']});
+  recordEvent(state,'ActorPassed',{player:'WHITE',phase:PHASE.MOBILIZE,automatic:false});state.current_actor='BLACK';
+  const tapped=spades.reduce((n,id)=>n+state.resources_by_id[id].face_value,1);
+  recordEvent(state,'ResourceCardsTapped',{player:'BLACK',suit:SUIT.SPADES,card_ids:spades,value:tapped});
   const moving=state.players.BLACK.unit_ids.find(id=>state.units_by_id[id].unit_type==='KING');
   recordEvent(state,'UnitMobilized',{player:'BLACK',unit_id:moving,origin:'h8',destination:'f6',cost:4});
   recordEvent(state,'UnitMobilized',{player:'BLACK',unit_id:moving,origin:'f6',destination:'e5',cost:4});
@@ -113,6 +115,8 @@ try {
   const firstIllustration=await page.locator('#recap-step .story-visual').elementHandle();
   await page.getByRole('button',{name:'Pause',exact:true}).click();
   assert.equal(await firstIllustration.evaluate(el=>el.isConnected),true,'pause preserves the existing animation');
+  assert.equal(await page.locator('.story-payment .card-counter').textContent(),'+1');
+  assert.equal(await page.locator('.story-pool .pool-after').textContent(),String(tapped));
   const original=await page.evaluate(()=>JSON.stringify(__dendarv.getState()));
   assert.equal(await page.evaluate(()=>__dendarv.recapPresenter.steps.filter(s=>s.kind==='move').length),2);
   assert.equal(await page.evaluate(()=>__dendarv.recapPresenter.steps.filter(s=>s.kind==='combat').length),1);
@@ -120,6 +124,8 @@ try {
   await page.screenshot({path:join(artifacts,'returning-player.png'),fullPage:true});
   await page.getByRole('button',{name:'Next action',exact:true}).click();
   assert.match(await page.locator('#recap-step').innerText(),/h8.*f6/s);
+  assert.equal(await page.locator('.pool-after').textContent(),String(tapped-4));
+  assert.equal(await page.locator('.pool-after').evaluate(el=>getComputedStyle(el).opacity),'1');
   await page.screenshot({path:join(artifacts,'movement-recap.png')});
   await page.getByRole('button',{name:'Next action',exact:true}).click();await page.getByRole('button',{name:'Next action',exact:true}).click();
   assert.match(await page.locator('.recap-combat.combat-complete').innerText(),/Highest 6.*7/s);
@@ -163,6 +169,34 @@ try {
   actionPayload.viewer.is_your_turn=true;
   const portrait=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
   const portraitPage=await portrait.newPage();portraitPage.on('pageerror',e=>errors.push(e.message));
+  // Use the original single-card example to check the timing of the
+  // balance change against travel, independently of wall-clock delays.
+  const king=structuredClone(payload);
+  king.room.code='KNG234';
+  const tap=king.game.event_log.find(e=>e.type==='ResourceCardsTapped');
+  tap.payload.card_ids=[spades.at(-1)];tap.payload.value=9;
+  assert.equal(king.game.resources_by_id[spades.at(-1)].face_value,8);
+  king.game.event_log=king.game.event_log.filter(e=>e.sequence<=tap.sequence+2);
+  await page.route('**/api/rooms/KNG234',route=>route.fulfill({json:king}));
+  await page.goto(`${origin}/Dendarv_Play.html?room=KNG234`);
+  await page.locator('#recap-dialog').waitFor({state:'visible'});
+  await page.locator('#recap-pause').click();
+  await page.locator('#recap-dialog').screenshot({path:join(artifacts,'king-tap.png'),animations:'disabled'});
+  await page.locator('#recap-next').click();
+  await page.locator('#recap-pause').click();
+  const timeline=await page.locator('#recap-step').evaluate(el=>{
+    const animations=el.getAnimations({subtree:true});
+    return [400,1100].map(t=>{
+      for(const a of animations){a.pause();a.currentTime=t;}
+      const read=selector=>getComputedStyle(el.querySelector(selector)).opacity;
+      return [read('.pool-before'),read('.pool-math'),read('.pool-after')];
+    });
+  });
+  assert.deepEqual(timeline,[['1','0','0'],['0','1','1']]);
+  assert.equal(await page.locator('.pool-after').textContent(),'5');
+  await page.locator('#recap-dialog').screenshot({path:join(artifacts,'king-move.png'),animations:'disabled'});
+  await page.locator('#recap-next').click();
+  assert.equal(await page.locator('.pool-after').textContent(),'1');
   for(const [target,name] of [[page,'desktop'],[phone,'phone-landscape'],[portraitPage,'phone-portrait']]) {
     activePage=target;
     await target.route('**/Dendarv_Play.html*',route=>route.fulfill({contentType:'text/html',body:testBundle}));
@@ -198,6 +232,56 @@ try {
     assert.ok(button&&button.y>=0&&button.y+button.height<=bounds.bottom,`${name}: Finish remains reachable inside the pinned panel`);
     assert.ok(await target.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${name}: no horizontal overflow`);
     await target.screenshot({path:join(artifacts,`${name}-pinned-actions.png`)});
+  }
+  // Replay the approved four-seat example, using actual Stockpile plans
+  // and a projected history where discarded faces are no longer in hand.
+  let year=newMatch({seed:'stock-browser',playerCount:4,rules:V2_RULES});
+  while(year.status==='SETUP')year=must(year,{type:'CHOOSE_SOVEREIGN',player:year.current_actor,noble_id:year.sovereign_pool_ids[0]});
+  year.year_number=16;year.button_holder='GREEN';
+  forcePhase(year,PHASE.SIEGE,'BLACK');
+  recordEvent(year,'ActorPassed',{player:'WHITE',phase:PHASE.MOBILIZE,automatic:false});
+  recordEvent(year,'ActorPassed',{player:'BLACK',phase:PHASE.SIEGE,automatic:false});
+  forcePhase(year,PHASE.STOCKPILE,'GREEN');
+  const selections={
+    GREEN:[['CLOVERS',9],['DIAMONDS',4],['SPADES',8],['CLOVERS',2,false]],
+    BLACK:[['DIAMONDS',6],['SPADES',9]],
+    RED:[['DIAMONDS',3,false],['SPADES',3,false]],
+    WHITE:[['CLOVERS',7],['HEARTS',8],['CLOVERS',4,false]],
+  };
+  for(const [player,cards] of Object.entries(selections)){
+    const ids=cards.map(([suit,face])=>giveResource(year,player,suit,face));
+    const card_ids=ids.filter((_,i)=>cards[i][2]!==false);
+    year=must(year,{player,type:'SET_STOCKPILE_INSTRUCTIONS',instructions:{
+      mode:'MANUAL',suit_order:Object.values(SUIT),manual_plan:{year:16,card_ids}}});
+  }
+  assert.equal(year.phase,PHASE.HARVEST);
+  const stock=structuredClone(payload);
+  stock.room.code='STK234';stock.game=projectForPlayer(year,'WHITE');stock.viewer.is_your_turn=true;
+  for(const [id,card] of Object.entries(stock.game.resources_by_id))if(card.location.endsWith('_DECK'))delete stock.game.resources_by_id[id];
+  for(const [target,name] of [[page,'desktop'],[phone,'phone-landscape'],[portraitPage,'phone-portrait']]){
+    activePage=target;
+    await target.route('**/api/rooms/STK234',route=>route.fulfill({json:stock}));
+    await target.goto(`${origin}/Dendarv_Play.html?room=STK234`);
+    const recap=target.locator('#recap-dialog');
+    await recap.waitFor({state:'visible'});
+    if(name==='desktop')await target.locator('#recap-pause').click();
+    assert.equal(await target.locator('#recap-position').textContent(),'1 / 2');
+    assert.equal(await recap.locator('h2').textContent(),'Black passed on Siege');
+    await recap.screenshot({path:join(artifacts,name+'-legal-pass.png'),animations:'disabled'});
+    await target.getByRole('button',{name:'Next',exact:true}).click();
+    const rows=recap.locator('tbody tr');
+    assert.deepEqual(await rows.locator('th').allTextContents(),['Green','Black','Red','You']);
+    assert.equal(await recap.locator('.story-card .suit-icon').count(),11);
+    assert.equal(await recap.locator('.stock-empty').count(),2);
+    assert.equal(await recap.locator('#recap-order').textContent(),'Button: You · You → Red → Black → Green');
+    assert.ok(await recap.evaluate(el=>el.scrollWidth<=el.clientWidth+1),name+': year end fits horizontally');
+    await recap.screenshot({path:join(artifacts,name+'-stockpile.png'),animations:'disabled'});
+    assert.ok(await recap.evaluate(el=>el.scrollHeight<=el.clientHeight+1),name+': all four rows and Button order fit above the fold');
+    await target.getByRole('button',{name:'Previous',exact:true}).click();
+    await target.getByRole('button',{name:'Next',exact:true}).click();
+    await target.getByRole('button',{name:'Go to Year 17 Harvest',exact:true}).click();
+    assert.equal(await recap.isVisible(),false);
+    assert.equal(await target.locator('#harvest-table').isVisible(),true);
   }
   // Exercise the real local Harvest flow with every choice inside Current Action.
   for(const [target,name,deck] of [[page,'desktop','BLACK'],[phone,'phone-landscape','RED'],[portraitPage,'phone-portrait','BLACK']]) {

@@ -24,6 +24,7 @@ const sourceOrder = [
   "src/presentation.js",
   "src/tabletop.js",
   "src/event-presentation.js",
+  "src/recap-history.js",
   "src/recap.js",
   "src/ui.js",
 ];

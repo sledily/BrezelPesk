@@ -59,7 +59,7 @@ New rules should add their invariant and a failing test before their handler is 
 
 Phase availability includes structural legality and all eligible untapped Resources, not merely the current pool. `settleAutomaticPhases` advances every unavailable actor in phase order, performs seasonal cleanup, bypasses unavailable Poker declarations and retains an already-valid Stockpile. Affordable choices, unresolved Combat consequences and manual Harvest draws stop progression.
 
-Automatic passes generate ordered canonical notices. The UI shows only the acting viewer's pending explanations at their next legal decision. Each dismissal is stored locally by match and player; it acknowledges an already-resolved step and does not advance the game. While notices are open, the game surface is inert. Both local and online Undo close at publication boundaries.
+Automatic passes remain in the canonical record for deterministic replay and Undo. The UI silently skips them. The viewer's projected event history supplies voluntary passes, historical seasonal balances and the shared Stockpile result; no notice acknowledgements, new database reads or saved checkpoints are needed. Rewinding a publication clears obsolete playback.
 
 ## Two- and four-player scheduling
 

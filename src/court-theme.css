@@ -54,10 +54,10 @@ body { background:repeating-linear-gradient(14deg,#61421805 0 1px,transparent 1p
 .card-counter { background:#a33525; border-color:#f7eac4; box-shadow:0 0 0 1px #602e1d; }
 .table-pool { color:var(--season-ink); }
 .table-pool strong { font-weight:800; }
-.game-dialog,.handoff-card,.phase-notice-card { background:#f5e8c5; color:#2d3020; border:5px double #35452c; box-shadow:0 18px 70px #18211377; }
+.game-dialog,.handoff-card { background:#f5e8c5; color:#2d3020; border:5px double #35452c; box-shadow:0 18px 70px #18211377; }
 .game-dialog::backdrop { background:#1b241e80; backdrop-filter:blur(2px); }
-.handoff-card h2,.phase-notice-card h2 { color:#2c3924; }
-.handoff-card p,.phase-notice-card p { color:#544830; }
+.handoff-card h2 { color:#2c3924; }
+.handoff-card p { color:#544830; }
 .inspection-dialog .noble-art { box-shadow:0 6px 16px #38250d33; }
 .phase-transition { width:min(960px,100%); margin:auto; padding:0 18px 14px; color:var(--season-ink); }
 .phase-arrival { display:flex; gap:16px; align-items:center; justify-content:center; text-align:left; }
@@ -67,10 +67,10 @@ body { background:repeating-linear-gradient(14deg,#61421805 0 1px,transparent 1p
 .phase-seal { width:58px; height:70px; display:grid; place-items:center; border:3px double currentColor; outline:1px solid #aa8749; outline-offset:3px; background:#fff3d2; font:900 48px/1 Georgia,serif; border-radius:6px; }
 .phase-lesson { max-width:700px; text-align:center; margin:13px auto 0; color:var(--ink); font-size:13px; line-height:1.6; }
 .suit-frieze { display:flex; align-items:center; gap:12px; width:100%; margin:6px 0 14px; color:#607044; }
-.suit-frieze svg { height:24px; flex:1; min-width:0; fill:#77804c; stroke:#2d3526; stroke-width:1.3; }
-.suit-frieze svg:last-child { transform:scaleX(-1); }
+.suit-frieze > svg { height:24px; flex:1; min-width:0; fill:#77804c; stroke:#2d3526; stroke-width:1.3; }
+.suit-frieze > svg:last-child { transform:scaleX(-1); }
 .suit-frieze .frieze-stem { fill:none; stroke:#ac7c31; stroke-width:2; }
-.suit-frieze span { font:900 25px/1 Georgia,serif; color:currentColor; }
+.suit-frieze > span { font:900 25px/1 Georgia,serif; color:currentColor; }
 .suit-frieze.diamonds { color:#952f25; }
 .suit-frieze.diamonds svg { fill:#a44231; stroke:#493122; }
 .suit-frieze.spades { color:#1e4d70; }
@@ -85,27 +85,51 @@ body { background:repeating-linear-gradient(14deg,#61421805 0 1px,transparent 1p
 .recap-heading h1 { font:900 clamp(21px,3vw,29px)/1.15 Georgia,serif; margin:5px 0 0; }
 .recap-heading .eyebrow { color:#647142; font-size:10px; }
 #recap-position { flex-shrink:0; font:700 22px Georgia,serif; color:#736134; }
-.recap-context { color:#74623e; text-align:center; font-size:12px; letter-spacing:.07em; margin:14px 0 4px; }
-.recap-step { min-height:275px; text-align:center; }
+.recap-context { color:#6a5538; text-align:center; font-size:12px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; margin:16px 0 4px; }
+.recap-step { display:flex; flex-direction:column; min-height:275px; text-align:center; }
 .recap-step h2 { margin:15px 0; font:900 clamp(21px,3vw,32px)/1.2 Georgia,serif; }
 .story-explanation { max-width:620px; margin:18px auto; color:#433b29; font-size:15px; line-height:1.65; }
-.story-order { color:#665937; font-size:13px; }
+.story-pass { order:-1; }
+.recap-step:has(.story-pass) > .suit-frieze { order:-2; }
+.story-pass + .story-explanation { margin-top:0; max-width:325px; text-wrap:balance; }
+.pass-seal { display:grid;place-items:center; width:126px; height:126px; border:1px solid #b89957; border-radius:50%; outline:1px dashed #b89957; outline-offset:-6px; background:#f9edce; margin:12px 0; }
+.pass-seal .realm-piece { width:80px; height:100px; }
+.story-stockpile { width:100%; table-layout:fixed; border-collapse:collapse; text-align:left; grid-column:1 / -1; }
+.story-stockpile th,.story-stockpile td { padding:8px 5px; vertical-align:middle; }
+.story-stockpile thead th { font-size:11px; letter-spacing:.075em; text-transform:uppercase; color:#665135; }
+.story-stockpile th:first-child { width:24%; }
+.story-stockpile tbody tr { border-top:1px solid #b99f66; }
+.story-stockpile tbody th { font:700 18px Georgia,serif; }
+.story-stockpile .realm-piece { width:34px; height:44px; vertical-align:middle; }
+.story-stockpile .story-cards { justify-content:flex-start; gap:7px; }
+.story-stockpile .story-card { width:40px; height:50px; border-width:1px; font-size:20px; box-shadow:1px 2px #bba16b; }
+.story-card strong { display:grid; justify-items:center; line-height:1; }
+.stock-empty { font-size:14px; color:#665135; }
+.story-order { color:#665937; font-size:14px; text-align:center; margin:12px 0 3px; }
 .story-visual { min-height:100px; display:grid; justify-content:center; align-content:center; position:relative; gap:12px; }
 .story-emblem { font:900 65px/1 Georgia,serif; color:#636c3d; }
 .story-cards { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; max-width:650px; }
 .story-card { position:relative; display:grid; place-items:center; width:72px; height:103px; background:#fff5d9; border:3px double #353825; border-radius:5px; box-shadow:2px 3px 0 #aa8f55; color:#2a382d; font:800 30px Georgia,serif; }
 .story-card.red-card { color:#9b3022; }
-.story-card .card-counter { width:21px; height:21px; bottom:-5px; right:-5px; }
+.story-card .card-counter { display:grid; place-items:center; width:23px; height:23px; top:-5px; right:-5px; border:2px solid #fff4d8; font:700 12px/1 system-ui,sans-serif; color:white; }
+.story-payment .card-counter { top:-6px; right:-6px; left:auto; bottom:auto; rotate:-90deg; }
+.story-stockpile .story-card .card-counter { width:17px; height:17px; border-width:1px; font-size:10px; }
 .story-rejects { display:flex; gap:8px; align-items:center; font-size:11px; }
 .story-back { width:60px; height:90px; }
 .story-private { display:flex; align-items:center; gap:20px; color:#685a39; }
-.story-pool { font:900 32px Georgia,serif; color:#576d3c; }
-.story-pool small { display:block; margin:5px; font:12px system-ui,sans-serif; color:#5b533e; }
+.recap-pools { margin-top:auto; padding:0 1px 12px; display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px 20px; grid-column:1/-1; }
+.story-pool { font:15px/1.3 system-ui,sans-serif; text-align:right; color:#665135; font-variant-numeric:tabular-nums; }
+.story-pool small { display:block; font-size:10px; font-weight:650; letter-spacing:.1em; text-transform:uppercase; }
+.story-pool strong { font:700 21px Georgia,serif; color:#292d1f; display:inline-grid; }
+.story-pool strong span { grid-area:1/1; }
+.pool-before,.pool-pending :is(.pool-after,.pool-math) { opacity:0; }
+.pool-pending .pool-before { opacity:1; }
+.story-move ~ .recap-pools { --resolve:.85s; }
 .story-travel { display:flex; align-items:center; gap:18px; width:min(480px,70vw); color:#513f29; font:800 27px Georgia,serif; }
 .travel-line { position:relative; height:88px; flex:1; border-bottom:2px dashed #8c7f55; text-align:center; }
 .travel-line > b { position:absolute; right:8px; bottom:-14px; color:#7b733f; }
-.story-traveller { position:absolute; left:8%; top:7px; width:58px; }
-.static-recap .story-traveller { left:76%; }
+.story-traveller { position:absolute; left:8%; top:7px; width:58px; margin-left:-29px; }
+.static-recap .story-traveller { left:96%; }
 .static-recap .story-payment .story-card { transform:rotate(90deg) scale(.83); }
 .story-traveller .realm-piece,.story-pieces .realm-piece { width:58px; height:72px; }
 .story-pieces { display:flex; gap:20px; align-items:center; }
@@ -114,7 +138,29 @@ body { background:repeating-linear-gradient(14deg,#61421805 0 1px,transparent 1p
 .story-noble .noble-art { max-height:285px; width:100%; object-fit:contain; }
 .recap-controls { position:sticky; bottom:0; display:flex; flex-wrap:wrap; justify-content:center; gap:9px; padding:12px 0; border-top:3px double #8c7549; background:#f5e8c5; z-index:2; }
 .recap-controls .button { min-height:40px; }
-.recap-footnote { color:#786849; font-size:11px; line-height:1.5; text-align:center; margin:2px 0; }
+.recap-controls #recap-next { flex:1; }
+#recap-skip { width:100%; min-height:32px; border:none; background:none; box-shadow:none; padding:4px; color:#655336; }
+#recap-skip:hover { text-decoration:underline; }
+.recap-dialog:not(:has(.recap-combat,.story-noble)) { width:min(450px,calc(100% - 24px)); }
+.recap-dialog:has(.story-stockpile .story-card:nth-child(4)) { width:min(790px,calc(100% - 24px)); }
+@media (min-height:651px) {
+  .recap-step { min-height:355px; }
+  .recap-step > .suit-frieze { margin:6px 0 8px; }
+  .story-explanation { font-size:17px; margin:14px auto 20px; }
+  .story-visual { min-height:145px; }
+  .story-pass { margin:7px auto; }
+  .story-travel { width:min(330px,74vw); align-items:flex-end; }
+  .story-travel > span { transform:translateY(50%); }
+  .travel-line { height:110px; }
+  .story-traveller,.story-traveller .realm-piece { width:72px; height:94px; }
+  .story-traveller { margin-left:-36px; }
+  .story-payment .story-card:only-child { width:86px; height:124px; font-size:41px; }
+  .story-payment .story-card:only-child .card-counter { width:27px; height:27px; }
+  .story-payment .story-cards { gap:16px; }
+  .recap-pools { padding-bottom:21px; }
+  .recap-controls { padding:14px 0 2px; }
+  .recap-controls .button { min-height:46px; font-size:15px; font-weight:650; }
+}
 .recap-combat { padding:0 6px; }
 .recap-combat h2 { font-size:28px; }
 .recap-combat .combat-die { width:48px; height:48px; border:2px solid #303727; box-shadow:2px 4px 0 #57472166; }
@@ -133,11 +179,16 @@ body { background:repeating-linear-gradient(14deg,#61421805 0 1px,transparent 1p
   .table-story { animation:ink-reveal .3s both; }
   .story-card { animation:card-dealt .7s calc(var(--story-index)*.09s) both; }
   .story-card .card-counter { animation:seal-placed .6s .7s both; }
-  .story-traveller { animation:piece-travel 1.1s .15s cubic-bezier(.25,.7,.2,1) both; }
+  .story-traveller { animation:piece-travel .92s cubic-bezier(.25,.7,.2,1) both; }
   .story-build .story-piece { animation:seal-placed .7s both; }
   .story-casualty .story-piece { animation:piece-lost 1.2s .2s both; }
   .story-payment .story-card { animation:card-tapped .7s both; }
-  .story-pool { animation:seal-placed .7s .65s both; }
+  .story-payment .card-counter { animation:counter-upright .7s both; }
+  @keyframes counter-upright { from { rotate:0deg; } to { rotate:-90deg; } }
+  .pass-seal { animation:seal-placed .55s both; }
+  .pool-timed .pool-before { animation:pool-debit .14s var(--resolve,.7s) both; }
+  .pool-timed :is(.pool-after,.pool-math) { animation:pool-debit .14s var(--resolve,.7s) reverse both; }
+  @keyframes pool-debit { from { opacity:1; } to { opacity:0; } }
   .combat-rolling .combat-die { animation:printed-die-tumble .46s linear infinite; animation-delay:calc(var(--die-index)*-140ms); }
   .combat-bonus .combat-general,.combat-bonus .combat-rank { animation:seal-placed .7s both; }
   .paused *, .static-recap * { animation-play-state:paused!important; }
@@ -147,16 +198,26 @@ body { background:repeating-linear-gradient(14deg,#61421805 0 1px,transparent 1p
   @keyframes seal-placed { 0% { opacity:0; transform:translateY(-12px) scale(1.3) rotate(-10deg); } 65% { opacity:1; transform:scale(.93); } 100% { opacity:1; transform:none; } }
   @keyframes card-dealt { from { opacity:0; transform:translateY(-28px) rotate(-18deg); } to { opacity:1; transform:none; } }
   @keyframes card-tapped { from { transform:rotate(0deg); } to { transform:rotate(90deg) scale(.83); } }
-  @keyframes piece-travel { 0% { left:8%; transform:translateY(0) rotate(-5deg); } 45% { transform:translateY(-18px); } 100% { left:76%; transform:none; } }
+  @keyframes piece-travel { 0% { left:4%; transform:none; } 45% { transform:translateY(-20px) rotate(-6deg); } 100% { left:96%; transform:none; } }
   @keyframes piece-lost { from { transform:rotate(0deg); opacity:1; } to { transform:rotate(70deg) translateY(8px); opacity:.4; } }
   @keyframes printed-die-tumble { 0% { transform:translateY(-8px) perspective(100px) rotateX(0deg) rotateY(0deg) rotate(-12deg); } 50% { transform:translateY(5px) perspective(100px) rotateX(160deg) rotateY(180deg) rotate(12deg); } 100% { transform:translateY(-8px) perspective(100px) rotateX(360deg) rotateY(360deg) rotate(-12deg); } }
 }
 @media (max-width:600px) {
   .recap-dialog { padding:14px; max-height:95dvh; }
   .recap-heading h1 { font-size:20px; }
-  .recap-step { min-height:240px; }
-  .recap-step h2 { font-size:22px; }
-  .story-explanation { font-size:14px; }
+  .recap-step { min-height:325px; }
+  .recap-step h2 { font-size:clamp(22px,6.6vw,30px); }
+  .story-stockpile th,.story-stockpile td { padding:8px 3px; }
+  .story-stockpile thead th { font-size:10px; letter-spacing:.03em; }
+  .story-stockpile tbody th { font-size:15px; }
+  .story-stockpile .realm-piece { display:block; width:25px; height:30px; }
+  .story-stockpile .story-card { width:31px; height:43px; font-size:17px; }
+  .story-stockpile .story-cards { gap:8px 5px; }
+  .story-cards { gap:10px; }
+  .story-card { width:56px; height:79px; font-size:24px; }
+  .story-traveller { width:62px; margin-left:-31px; }
+  .story-traveller .realm-piece { width:62px; height:88px; }
+  .story-explanation { font-size:16px; }
   .recap-combat .combat-die { width:34px; height:34px; }
   .recap-combat .combat-unit { flex-direction:column; }
   .recap-controls { gap:6px; }
@@ -165,13 +226,13 @@ body { background:repeating-linear-gradient(14deg,#61421805 0 1px,transparent 1p
   .phase-transition { padding-inline:12px; }
 }
 @media (max-height:650px) and (min-width:650px) {
-  .recap-dialog { padding:10px 18px; max-height:95dvh; }
+  .recap-dialog,.recap-dialog:not(:has(.recap-combat,.story-noble)) { width:min(790px,calc(100% - 24px)); padding:10px 18px; max-height:95dvh; }
   .recap-heading { padding-bottom:6px; }
   .recap-heading h1 { font-size:22px; margin-top:3px; }
   .recap-heading .eyebrow { font-size:9px; }
   .recap-context { margin:6px 0 2px; font-size:11px; }
   .recap-step { display:grid; grid-template-columns:1fr 1fr; gap:4px 16px; min-height:0; }
-  .recap-step > .suit-frieze,.recap-step > h2,.recap-step > .story-order,.recap-step > .recap-combat { grid-column:1 / -1; }
+  .recap-step > .suit-frieze,.recap-step > h2,.recap-step > .recap-combat { grid-column:1 / -1; }
   .recap-step > .suit-frieze { margin:2px 0 4px; }
   .recap-step > .suit-frieze svg { height:17px; }
   .recap-step > .suit-frieze span { font-size:20px; }
@@ -180,23 +241,45 @@ body { background:repeating-linear-gradient(14deg,#61421805 0 1px,transparent 1p
   .recap-step > .story-explanation { grid-column:2; align-self:center; text-align:left; margin:0; font-size:13px; line-height:1.45; }
   .story-card { width:48px; height:66px; font-size:24px; }
   .story-cards { gap:8px; }
-  .story-pool { font-size:24px; }
-  .story-pool small { margin:2px; font-size:10px; }
+  .recap-pools { padding-bottom:5px; }
+  .story-pool { font-size:13px; }
+  .story-pool small { display:inline; margin-right:6px; }
+  .story-pool strong { font-size:16px; }
+  .story-pass { order:0; }
+  .pass-seal { width:76px; height:76px; margin:0; }
+  .pass-seal .realm-piece { width:48px; height:60px; }
+  .recap-step:has(.story-stockpile) { display:block; }
+  .story-stockpile th,.story-stockpile td { padding:4px; }
+  .story-stockpile .story-card { width:40px; height:26px; font-size:15px; }
+  .story-stockpile .story-card strong { display:block; }
+  .story-stockpile .realm-piece { width:22px; height:27px; }
+  .story-order { margin:5px 0; }
   .story-travel { width:100%; gap:10px; font-size:23px; }
   .travel-line { height:68px; }
-  .story-traveller { width:42px; }
+  .story-traveller { width:42px; margin-left:-21px; }
   .story-traveller .realm-piece,.story-pieces .realm-piece { width:42px; height:55px; }
   .story-noble { width:94px; }
   .story-noble .noble-art { max-height:141px; }
   .story-noble .noble-caption { font-size:10px; }
   .recap-controls { padding:8px 0; gap:7px; }
   .recap-controls .button { min-height:34px; padding:6px 10px; font-size:12px; }
-  .recap-footnote { font-size:10px; line-height:1.2; }
+  #recap-skip { width:auto; }
+  .recap-controls #recap-next { flex:0 1 auto; }
   .recap-combat h2 { margin:6px 0; font-size:23px; }
   .recap-combat .combat-die { width:36px; height:36px; }
   .recap-combat .combat-dice { min-height:60px; }
   .recap-combat .combat-unit .realm-piece { width:32px; height:42px; }
   .recap-combat .combat-arithmetic { font-size:13px; }
   .recap-combat .combat-narration { margin:8px 0; font-size:13px; }
+}
+@media (max-height:430px) and (min-width:650px) {
+  .recap-dialog:has(.story-stockpile) { padding-block:5px; }
+  .recap-dialog:has(.story-stockpile) .recap-heading > div { display:flex; gap:12px; align-items:center; }
+  .recap-dialog:has(.story-stockpile) .recap-context { margin:4px auto; }
+  .recap-step:has(.story-stockpile) .suit-frieze { display:none; }
+  .recap-step:has(.story-stockpile) h2 { font-size:20px; margin:3px 0; }
+  .story-stockpile th,.story-stockpile td { padding:2px 4px; }
+  .story-order { margin:1px auto; font-size:12px; }
+  .recap-dialog:has(.story-stockpile) .recap-controls { padding-block:5px; }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }

@@ -27,7 +27,7 @@ import {
 import { actionCostDescription, harvestCardDetails, formatNoble, formatResource, formatUnit, title } from "./format.js";
 import { pieceIcon, nobleCardHtml, cardBackHtml, harvestListHtml, HARVEST_COORDINATE_GUIDE } from "./presentation.js";
 import { PresentationTracker, CombatPresenter, combatHTML, combatConsequence } from "./event-presentation.js";
-import { reconnectRecap, RecapPresenter, recapStepHTML, phaseTransition, phaseTransitionHTML, phaseLesson, describePublishedAction } from './recap.js';
+import { reconnectRecap, RecapPresenter, recapStepHTML, phaseTransition, phaseTransitionHTML, describePublishedAction } from './recap.js';
 import { calendarHtml, constantsHtml, tabletopRegionsHtml, unitInspectionHtml, nobleInspectionHtml } from "./tabletop.js";
 import { formatChronicle, formatGameRecord } from "./notation.js";
 import { deserializeMatch, loadFromBrowser, saveToBrowser, serializeMatch } from "./persistence.js";
@@ -91,11 +91,6 @@ const dom = {
   playerCount: document.querySelector("#player-count"),
   importFile: document.querySelector("#import-file"),
   undoAction: document.querySelector("#undo-action"),
-  phaseNotice: document.querySelector("#phase-notice"),
-  phaseNoticeEyebrow: document.querySelector("#phase-notice-eyebrow"),
-  phaseNoticeTitle: document.querySelector("#phase-notice-title"),
-  phaseNoticeText: document.querySelector("#phase-notice-text"),
-  phaseNoticeReason: document.querySelector("#phase-notice-reason"),
   onlineDialog: document.querySelector("#online-dialog"),
   onlineCreateName: document.querySelector("#online-create-name"),
   onlineCreateCount: document.querySelector("#online-create-count"),
@@ -118,14 +113,12 @@ let interaction = emptyInteraction();
 let toastTimer = null;
 let stockpileSelectionKey = null;
 let undoStack = [];
-let acknowledgingPhaseNotice = false;
 let onlineClient = null;
 let onlinePayload = null;
 let notificationConfig=null,notificationConfigLoading=false;
 let onlinePollTimer = null;
 let onlineRequestPending = false;
 let undoRequestPending = false;
-let dismissedOnlineNotice = null;
 let vassalSelection = { nobleId: null, unitId: null };
 let boardCandidate = null;
 let harvestChoice = null;
@@ -139,6 +132,7 @@ let deferredCourtHandoff = null;
 let routineAnimations = [];
 const recapDialog = document.querySelector('#recap-dialog');
 let pendingReconnectRecap = false;
+let handoffRecapAfter = null;
 let localResumeRecap = false;
 try { localResumeRecap = Boolean(localStorage.getItem('dendarv.autosave')); } catch { /* Local play remains available without storage. */ }
 let recapThrough = 0;
@@ -151,18 +145,38 @@ const recapPresenter = new RecapPresenter({
   render:(step,position)=>{
     document.querySelector('#recap-step').className=`recap-step ${position.paused?'paused':''} ${position.staticFrame?'static-recap':''}`;
     const renderedStep=`${step.eventId}:${step.kind==='combat'?position.combatStage:'action'}`;
-    if(recapRenderedStep!==renderedStep){document.querySelector('#recap-step').innerHTML=recapStepHTML(step,position);recapRenderedStep=renderedStep;}
+    if(recapRenderedStep!==renderedStep){
+      document.querySelector('#recap-step').innerHTML=recapStepHTML(step,position);
+      if(step.kind!=='combat'||recapRenderedStep?.split(':')[0]!==step.eventId)recapDialog.scrollTop=0;
+      recapRenderedStep=renderedStep;
+    }
     document.querySelector('#recap-position').textContent=`${position.index+1} / ${position.count}`;
-    document.querySelector('#recap-context').textContent=`Year ${step.year} · ${title(step.phase)} · ${playerName(step.actor)}`;
-    document.querySelector('#recap-back').disabled=position.index===0;
-    document.querySelector('#recap-pause').textContent=position.paused?'Play':'Pause';
-    document.querySelector('#recap-next').textContent=position.index===position.count-1?'Return to current board':'Next action';
+    const stock = step.kind === 'stockpile', last = position.index === position.count-1;
+    const season = SEASON_BY_PHASE[step.phase];
+    const context = stock ? 'Year end' : [season && season !== step.phase ? title(season) : '',title(step.phase)].filter(Boolean).join(' · ');
+    document.querySelector('#recap-context').textContent=step.year ? `Year ${step.year} · ${context}` : 'Sovereign selection';
+    const back = document.querySelector('#recap-back'), pause = document.querySelector('#recap-pause');
+    const next = document.querySelector('#recap-next'), skip = document.querySelector('#recap-skip');
+    back.disabled=position.index===0;
+    back.hidden=(stock || step.kind==='pass') && back.disabled;
+    pause.hidden=stock;
+    pause.textContent=position.paused?'Play':'Pause';
+    skip.hidden=last;
+    const order=document.querySelector('#recap-order');
+    order.hidden=!stock;
+    const name=player=>player===step.viewer?'You':title(player);
+    order.textContent=stock ? `Button: ${name(step.button)} · ${step.order.map(name).join(' → ')}` : '';
+    next.textContent=stock && (!last || state.phase===PHASE.HARVEST && state.year_number===step.nextYear)
+      ? `Go to Year ${step.nextYear} Harvest` : last?'Return to board':step.kind==='pass'?'Next':'Next action';
+    if(recapDialog.open && (document.activeElement?.hidden || document.activeElement?.disabled))next.focus({preventScroll:true});
   },
   onComplete:()=>{
     recapRenderedStep=null;
     if(recapDialog.open)recapDialog.close();
-    if(state.status==='ACTIVE')phaseArrival={year:state.year_number,season:SEASON_BY_PHASE[state.phase],phase:state.phase===PHASE.HARVEST&&state.harvest?.stage==='POKER'?'POKER':state.phase,suit:ACTIVE_SUIT_BY_PHASE[state.phase],actor:state.current_actor,previous:'Recap complete',heading:'Back at the table',lesson:state.pending_combat?'The saved battle is awaiting Quarter or No Quarter.':state.pending_conquest?'Choose the fallen Sovereign Card or the captured Queen Holding.':phaseLesson(state.phase===PHASE.HARVEST&&state.harvest?.stage==='POKER'?'POKER':state.phase)};
-    render();showPhaseArrival();maybeShowPhaseNotice();dom.actionControls.tabIndex=-1;dom.actionControls.focus();
+    // Restore the final saved comparison behind a pending decision. A
+    // baseline suppresses all other animations that were just replayed.
+    if(state.pending_combat || state.pending_conquest || state.status==='COMPLETE')presentationTracker.reset();
+    render();showPhaseArrival();dom.actionControls.tabIndex=-1;dom.actionControls.focus();
   },
 });
 const combatPresenter = new CombatPresenter({
@@ -184,10 +198,10 @@ const combatPresenter = new CombatPresenter({
   onComplete:()=>{
     dom.actionControls.inert=false;
     if(deferredCombatHandoff && !onlineClient){const player=deferredCombatHandoff;deferredCombatHandoff=null;showHandoff(player);}
-    else maybeShowPhaseNotice();
   },
 });
 function clearPresentation() {
+  handoffRecapAfter=null;
   recapRenderedStep=null;
   recapPresenter.clear();if(recapDialog.open)recapDialog.close();pendingReconnectRecap=false;recapThrough=0;recapScope=null;
   window.clearTimeout(phaseArrivalTimer);window.clearTimeout(storyTimer);phaseArrival=null;
@@ -197,23 +211,24 @@ function clearPresentation() {
   for(const animation of routineAnimations)animation.cancel();routineAnimations=[];
 }
 function reducedMotion(){return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;}
-function startPersonalRecap({afterSequence=null}={}) {
+function startPersonalRecap({afterSequence=null, live=false}={}) {
   const viewer=onlinePayload?.viewer.role==='PLAYER'?onlinePayload.viewer.seat:onlinePayload?null:privateViewer();
   if(!viewer||!dom.handoff.hidden)return false;
   const view=onlinePayload?state:projectForPlayer(state,viewer,{revealComplete:false});
   const recap=reconnectRecap(view,viewer,{afterSequence});
+  if(live && !recap.steps.some(s=>s.kind==='pass'||s.kind==='stockpile'))return false;
   recapThrough=recap.through;recapScope=onlinePayload?`${onlinePayload.room.code}:${viewer}`:`${state.match_id}:${viewer}`;
   if(!recap.steps.length)return false;
   closeInspection();combatPresenter.clear();combatPanel.hidden=true;combatPanel.innerHTML='';
-  document.querySelector('#recap-title').textContent=`${playerName(viewer)} · Since your last turn`;
+  document.querySelector('#recap-title').textContent='Since your last turn';
   recapRenderedStep=null;
   recapPresenter.show(recap.steps,{reducedMotion:reducedMotion()});
   if(!recapDialog.open)recapDialog.showModal();
-  document.querySelector('#recap-skip').focus();
+  document.querySelector('#recap-next').focus({preventScroll:true});
   return true;
 }
 function showPhaseArrival() {
-  if(!phaseArrival||!dom.handoff.hidden||recapPresenter.busy||combatPresenter.busy||dom.inspection.open||!dom.phaseNotice.hidden||pendingAutomaticNotices().length)return;
+  if(!phaseArrival||!dom.handoff.hidden||recapPresenter.busy||combatPresenter.busy||dom.inspection.open)return;
   const panel=document.querySelector('#phase-transition');
   panel.innerHTML=phaseTransitionHTML(phaseArrival);panel.hidden=false;phaseArrival=null;
   window.clearTimeout(phaseArrivalTimer);phaseArrivalTimer=window.setTimeout(()=>{panel.hidden=true;},5000);
@@ -234,8 +249,20 @@ function renderEventPresentation(anchors={units:new Map(),cards:new Map(),offers
   if(pendingReconnectRecap){pendingReconnectRecap=false;if(!recapPresenter.busy&&startPersonalRecap())return;}
   if(recapPresenter.busy){
     const viewer=onlinePayload?.viewer.seat;
-    if(viewer && recapScope===`${onlinePayload.room.code}:${viewer}`){const extra=reconnectRecap(state,viewer,{afterSequence:recapThrough});recapThrough=extra.through;recapPresenter.append(extra.steps);}
+    if(viewer && recapScope===`${onlinePayload.room.code}:${viewer}` && state.event_log.at(-1)?.sequence>recapThrough){
+      const extra=reconnectRecap(state,viewer,{afterSequence:recapThrough});
+      recapThrough=extra.through;
+      recapPresenter.append(extra.steps);
+    }
     return;
+  }
+  // Show new passes and the Year-end table even to a connected player.
+  // On a shared device, wait for Ready before identifying the incoming seat.
+  if(transition.events.some(e=>e.type==='YearStarted' ||
+      (['ActorPassed','PokerDeclarationsFinished','RansomDeclined'].includes(e.type) && e.payload.automatic===false && e.payload.player!==privateViewer()))) {
+    const afterSequence=transition.previous.sequence;
+    if(!onlinePayload && transition.previous.actor!==state.current_actor)handoffRecapAfter=afterSequence;
+    else if(startPersonalRecap({afterSequence,live:true}))return;
   }
   if(transition.restored)combatPresenter.show(transition.restored,{reducedMotion:true});
   if(transition.combat)combatPresenter.show(transition.combat,{reducedMotion:reducedMotion()});
@@ -271,7 +298,8 @@ function renderEventPresentation(anchors={units:new Map(),cards:new Map(),offers
     if(transition.offerChanged)dom.harvestTable.querySelectorAll?.('.harvest-card').forEach((card,i)=>{if(card.animate)routineAnimations.push(card.animate([{opacity:0,transform:'translateY(-25px) rotate(-8deg)'},{opacity:1,transform:'none'}],{duration:420,delay:i*100,fill:'backwards'}));});
     if(transition.actionChanged && dom.actionSummary.animate)routineAnimations.push(dom.actionSummary.animate([{opacity:.4},{opacity:1}],{duration:180}));
   }
-  const explained=transition.events.map(e=>describePublishedAction(e,onlinePayload?state:projectForPlayer(state,privateViewer(),{revealComplete:false}))).filter(Boolean).findLast(step=>!['phase','pass','combat'].includes(step.kind));
+  const view=onlinePayload || !transition.events.length ? state : projectForPlayer(state,privateViewer(),{revealComplete:false});
+  const explained=transition.events.map(e=>describePublishedAction(e,view)).findLast(step=>step && step.kind!=='combat');
   if(explained&&!combatPresenter.busy){const panel=document.querySelector('#table-story');panel.innerHTML=`<strong>${escapeHtml(explained.heading)}</strong><p>${escapeHtml(explained.text)}</p>`;panel.hidden=false;window.clearTimeout(storyTimer);storyTimer=window.setTimeout(()=>{panel.hidden=true;},6000);}
 }
 window.matchMedia?.('(prefers-reduced-motion: reduce)').addEventListener?.('change',event=>{if(event.matches){combatPresenter.skip();recapPresenter.reduce();for(const animation of routineAnimations)animation.cancel();routineAnimations=[];}});
@@ -301,11 +329,6 @@ function onlinePlayerCanAct() {
     && !onlinePayload.viewer.waiting_for_pass;
 }
 
-function onlineNoticeKey() {
-  if (!state.phase_notice) return null;
-  return `${state.year_number}:${state.phase}:${state.phase_notice.scope}:${state.phase_notice.player ?? "GLOBAL"}`;
-}
-
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
     "&": "&amp;",
@@ -319,7 +342,6 @@ function escapeHtml(value) {
 async function run(command, { keepSelection = false } = {}) {
   if (!dom.handoff.hidden || combatPresenter.busy || recapPresenter.busy || deferredCourtHandoff) return false;
   const planning = command.type === "SET_STOCKPILE_INSTRUCTIONS";
-  if (!planning && pendingAutomaticNotices().length) { maybeShowPhaseNotice(); return false; }
   const retainTarget = ["TAP_RESOURCES", "MOBILIZE_UNIT"].includes(command.type);
   const previousTarget = retainTarget ? structuredClone(interaction) : null;
   if (onlineClient) {
@@ -368,8 +390,6 @@ async function run(command, { keepSelection = false } = {}) {
     if(combatPresenter.busy)deferredCombatHandoff=state.current_actor;
     else if(dom.inspection.open)deferredCourtHandoff=state.current_actor;
     else showHandoff(state.current_actor);
-  } else {
-    maybeShowPhaseNotice();
   }
   return true;
 }
@@ -397,12 +417,6 @@ function applyOnlinePayload(payload, { resetSelection = false, force = false, re
   onlinePayload = payload;
   if (payload.game && (force || reconnect || previousSignature !== nextSignature || undoChanged)) {
     state = payload.game;
-    if (publicationRewound) {
-      dismissedOnlineNotice = null;
-      const key = noticeStorageKey(), through = state.event_sequence ?? 0;
-      acknowledgedNotices.set(key, through);
-      try { localStorage.setItem(key, String(through)); } catch { /* The restored game remains usable. */ }
-    }
     if (resetSelection) {
       selectedResourceIds = new Set();
       interaction = retainedInteraction && state.current_actor === payload.viewer.seat && !payload.viewer.waiting_for_pass
@@ -412,7 +426,6 @@ function applyOnlinePayload(payload, { resetSelection = false, force = false, re
       selectedResourceIds = new Set([...selectedResourceIds].filter((id) => state.resources_by_id[id]));
     }
     render();
-    maybeShowPhaseNotice();
   }
   renderOnlineChrome();
   if(publicationRewound) showToast(`${onlineRoomName((payload.room.last_game_undo ?? payload.room.last_published_undo).actor)} used Undo. The table now shows the restored position.`, true);
@@ -446,7 +459,6 @@ function showHandoff(player) {
   dom.handoffText.textContent = `Pass the device to ${name}. Choose Ready to open your view, then privately inspect your face-down Court when needed. Harvest cards are public.`;
   dom.handoffSeal.textContent = playerCode(player);
   dom.handoffSeal.className = `handoff-seal ${player.toLowerCase()}`;
-  dom.phaseNotice.hidden = true;
   dom.handoff.hidden = false;
   document.querySelector(".app-shell").inert = true;
 }
@@ -455,8 +467,9 @@ function hideHandoff() {
   dom.handoff.hidden = true;
   document.querySelector(".app-shell").inert = false;
   if(localResumeRecap){localResumeRecap=false;pendingReconnectRecap=true;}
+  else if(handoffRecapAfter!==null)startPersonalRecap({afterSequence:handoffRecapAfter,live:true});
+  handoffRecapAfter=null;
   render();showPhaseArrival();
-  maybeShowPhaseNotice();
 }
 
 function syncRecommendedStockpile() {
@@ -474,68 +487,6 @@ function syncRecommendedStockpile() {
   selectedResourceIds = new Set(recommendedStockpileIds(state, state.current_actor));
   interaction = emptyInteraction();
   stockpileSelectionKey = key;
-}
-
-const acknowledgedNotices = new Map();
-function noticeStorageKey() {
-  return `dendarv.notices.${state.match_id}.${activePlayer()}`;
-}
-
-function pendingAutomaticNotices() {
-  if (!state.rules.automatic_passes || !onlinePlayerCanAct() || state.status !== "ACTIVE") return [];
-  const key = noticeStorageKey();
-  if (!acknowledgedNotices.has(key)) {
-    try { acknowledgedNotices.set(key, Number(localStorage.getItem(key)) || 0); }
-    catch { acknowledgedNotices.set(key, 0); }
-  }
-  return (state.automatic_notices ?? []).filter((notice) => notice.player === activePlayer() && notice.sequence > acknowledgedNotices.get(key));
-}
-
-function renderPhaseNotice() {
-  const notices = pendingAutomaticNotices();
-  const notice = notices[0] ?? (!state.rules.automatic_passes ? state.phase_notice : null);
-  if (!notice || !dom.handoff.hidden) {
-    dom.phaseNotice.hidden = true;
-    document.querySelector(".app-shell").inert = !dom.handoff.hidden;
-    return;
-  }
-  const phase = notice.section === "POKER" ? "Poker Hands" : title(notice.phase);
-  dom.phaseNoticeEyebrow.textContent = `Year ${notice.year ?? state.year_number} · ${seasonForPhase(notice.phase)}`;
-  dom.phaseNoticeTitle.textContent = `${phase} passed · ${playerName(notice.player ?? activePlayer())}`;
-  dom.phaseNoticeText.textContent = state.rules.automatic_passes
-    ? `This step has already resolved. ${notices.length > 1 ? `${notices.length} explanations remain before your next decision.` : "Your next decision is ready."}`
-    : "The game will proceed after this explanation.";
-  dom.phaseNoticeReason.textContent = notice.reason;
-  document.querySelector("#dismiss-phase-notice").textContent = notices.length > 1 ? "Next explanation" : "Continue to my decision";
-}
-
-function maybeShowPhaseNotice() {
-  renderPhaseNotice();
-  if (!dom.handoff.hidden || !onlinePlayerCanAct() || combatPresenter.busy || recapPresenter.busy) return;
-  if (!pendingAutomaticNotices().length && !state.phase_notice) return;
-  dom.phaseNotice.hidden = false;
-  document.querySelector(".app-shell").inert = true;
-  document.querySelector("#dismiss-phase-notice").focus();
-}
-
-function acknowledgeCurrentPhaseNotice(event) {
-  if (dom.phaseNotice.hidden) return;
-  event?.preventDefault();
-  const notice = pendingAutomaticNotices()[0];
-  if (notice) {
-    const key = noticeStorageKey();
-    acknowledgedNotices.set(key, notice.sequence);
-    try { localStorage.setItem(key, String(notice.sequence)); } catch { /* Session acknowledgement still works. */ }
-    dom.phaseNotice.hidden = true;
-    document.querySelector(".app-shell").inert = false;
-    maybeShowPhaseNotice();
-    if (dom.phaseNotice.hidden) { showPhaseArrival();dom.actionControls.tabIndex = -1; dom.actionControls.focus(); }
-  } else if (state.phase_notice) {
-    dom.phaseNotice.hidden = true;
-    document.querySelector(".app-shell").inert = false;
-    if (onlinePayload) passOnlineTurn();
-    else run({ type: "ACKNOWLEDGE_PHASE_NOTICE", player: activePlayer() });
-  }
 }
 
 function showToast(message, success = false) {
@@ -559,7 +510,7 @@ function render() {
   renderActionControls();
   renderPlayerSummary();
   renderHistory();
-  renderPhaseNotice();
+  document.querySelector(".app-shell").inert = !dom.handoff.hidden;
   renderActionSummary();
   updateUndoControls();
   bindDynamicControls();
@@ -912,10 +863,10 @@ function renderActionControls() {
     `;
     return;
   }
+  // Some pre-automatic saves require a real command to advance. Keep
+  // that command in Current Action, without queuing a blocking dialog.
   if (state.phase_notice) {
-    dom.actionControls.innerHTML = onlinePayload
-      ? `<p class="eyebrow">${title(state.phase)}</p><h2>Phase unavailable</h2><div class="empty-state">${escapeHtml(state.phase_notice.reason)}</div><button id="online-pass" class="button primary full">Finish ${title(state.phase)} and publish</button>`
-      : `<p class="eyebrow">${title(state.phase)}</p><h2>Phase unavailable</h2><div class="empty-state">A short explanation is awaiting acknowledgement.</div>`;
+    dom.actionControls.innerHTML = `<button id="finish-legacy-phase" class="button primary full">Finish ${title(state.phase)}</button>`;
     return;
   }
   switch (state.phase) {
@@ -1394,6 +1345,7 @@ function bindActionControlsOnly() {
   onClick("take-conquest-card", () => run({ type: "CHOOSE_CONQUEST", player: activePlayer(), choice: "CARD" }));
   onClick("take-conquest-holding", () => run({ type: "CHOOSE_CONQUEST", player: activePlayer(), choice: "HOLDING" }));
   onClick("execute-hostage", () => { if (window.confirm('Execute this Hostage? The Noble returns to the deck. This cannot be undone.')) run({ type: "EXECUTE_HOSTAGE", player: activePlayer() }); });
+  onClick("finish-legacy-phase", () => onlineClient ? passOnlineTurn() : run({type:"ACKNOWLEDGE_PHASE_NOTICE", player:activePlayer()}));
   onClick("pass-phase", () => onlineClient ? passOnlineTurn() : run({ type: "PASS_PHASE", player: activePlayer() }));
   onClick("commit-stockpile", () => run({ type: "CHOOSE_STOCKPILE", player: activePlayer(), card_ids: [...selectedResourceIds] }));
   onClick("victory-new", () => dom.newDialog.showModal());
@@ -1467,11 +1419,9 @@ function commandLabel(command) {
 async function passOnlineTurn() {
   if(combatPresenter.busy||recapPresenter.busy)return;
   if (!onlineClient || onlineRequestPending) return;
-  if (pendingAutomaticNotices().length) { maybeShowPhaseNotice(); return; }
   onlineRequestPending = true;
   try {
     const payload = await onlineClient.pass();
-    dismissedOnlineNotice = null;
     applyOnlinePayload(payload, { resetSelection: true, force: true });
     showToast("Turn published.", true);
   } catch (error) {
@@ -1519,7 +1469,6 @@ async function undoLastAction() {
     updateUndoControls();
     try {
       const payload = await onlineClient.undo({published,unlimited});
-      dismissedOnlineNotice = null;
       applyOnlinePayload(payload, { resetSelection: true, force: true });
       showToast(unlimited ? "Last game action undone." : published ? "Published step taken back." : "Unpublished action restored.", true);
     } catch (error) {
@@ -1542,14 +1491,11 @@ async function undoLastAction() {
   boardCandidate = null; harvestChoice = null; lastHarvestTap = null;
   vassalSelection = { nobleId: null, unitId: null };
   stockpileEditor = { key: null, open: false, dirty: false, instructions: null, cards: [] };
-  const key = noticeStorageKey(), through = state.event_sequence ?? 0;
-  acknowledgedNotices.set(key, through);
-  try { localStorage.setItem(key, String(through)); } catch { /* Undo still works without notice storage. */ }
   saveToBrowser(state);
   render();
   if (state.status !== "COMPLETE" && state.current_actor && state.current_actor !== previousActor) {
     showHandoff(state.current_actor);
-  } else maybeShowPhaseNotice();
+  }
   showToast("Last game action undone.", true);
 }
 
@@ -1747,7 +1693,6 @@ async function enterOnlineRoom(code, { spectate = false } = {}) {
   try {
     const payload = await candidate.view();
     onlineClient = candidate;
-    dismissedOnlineNotice = null;
     dom.handoff.hidden = true;
     dom.onlineDialog.close();
     rememberOnlineLocation(candidate.code);
@@ -1772,7 +1717,6 @@ async function createOnlineRoom() {
       seatingMode: document.querySelector("#online-create-mode").value || "FREE",
     });
     onlineClient = client;
-    dismissedOnlineNotice = null;
     dom.onlineJoinName.value = playerNameValue;
     dom.onlineDialog.close();
     dom.handoff.hidden = true;
@@ -1788,7 +1732,6 @@ async function createOnlineRoom() {
 
 async function joinOnlineSeat(seat) {
   if (!onlineClient || onlineRequestPending) return;
-  if (pendingAutomaticNotices().length) { maybeShowPhaseNotice(); return; }
   onlineRequestPending = true;
   try {
     const payload = await onlineClient.join({ playerName: dom.onlineJoinName.value.trim(), seat });
@@ -1803,7 +1746,6 @@ async function joinOnlineSeat(seat) {
 
 async function startOnlineMatch() {
   if (!onlineClient || onlineRequestPending) return;
-  if (pendingAutomaticNotices().length) { maybeShowPhaseNotice(); return; }
   onlineRequestPending = true;
   try {
     const payload = await onlineClient.start();
@@ -1825,10 +1767,8 @@ function leaveOnlineMode({ updateLocation = true, restoreLocal = false } = {}) {
   document.querySelector('#terminal-record').hidden=true;
   document.querySelector('#terminal-record-text').textContent='';
   document.querySelector('#terminal-record-json').textContent='';
-  dismissedOnlineNotice = null;
   dom.onlineStrip.hidden = true;
   dom.onlineLobby.hidden = true;
-  dom.phaseNotice.hidden = true;
   if (updateLocation) {
     const url = new URL(location.href);
     url.search = "";
@@ -1949,20 +1889,20 @@ document.querySelector("#leave-online").addEventListener("click", () => leaveOnl
 document.querySelector("#lobby-close").addEventListener("click", () => leaveOnlineMode({ restoreLocal: true }));
 dom.undoAction.addEventListener("click", undoLastAction);
 document.querySelector("#current-action-undo").addEventListener("click", undoLastAction);
-document.querySelector("#dismiss-phase-notice").addEventListener("click", acknowledgeCurrentPhaseNotice);
 document.querySelector('#review-turns').addEventListener('click',()=>{if(!startPersonalRecap())showToast('No published actions since your last completed turn.',true);});
 document.querySelector('#recap-next').addEventListener('click',()=>recapPresenter.next());
 document.querySelector('#recap-back').addEventListener('click',()=>recapPresenter.back());
 document.querySelector('#recap-pause').addEventListener('click',()=>recapPresenter.toggle());
 document.querySelector('#recap-skip').addEventListener('click',()=>recapPresenter.finish());
 recapDialog.addEventListener('cancel',event=>{event.preventDefault();recapPresenter.finish();});
-recapDialog.addEventListener('close',()=>{if(recapPresenter.busy)recapPresenter.finish();});
+recapDialog.addEventListener('close',()=>{if(!recapDialog.open&&recapPresenter.busy)recapPresenter.finish();});
 document.querySelector("#load-autosave").addEventListener("click", () => {
   try {
     if (onlineClient) leaveOnlineMode();
     const loaded = loadFromBrowser();
     if (!loaded) return showToast("No browser autosave exists yet.");
     state = upgradeToV15(loaded);
+    clearPresentation();
     localResumeRecap=true;
     selectedResourceIds = new Set();
     interaction = emptyInteraction();
@@ -1994,7 +1934,10 @@ dom.importFile.addEventListener("change", async () => {
   if (!file) return;
   try {
     if (onlineClient) leaveOnlineMode();
-    state = upgradeToV15(deserializeMatch(await file.text()));
+    const imported = upgradeToV15(deserializeMatch(await file.text()));
+    clearPresentation();
+    localResumeRecap=true;
+    state = imported;
     saveToBrowser(state);
     selectedResourceIds = new Set();
     interaction = emptyInteraction();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {recordEvent} from '../src/model.js';
 import {projectForPlayer,projectSpectator} from '../src/projection.js';
 import {reconnectRecap,lastPersonalTurn,phaseTransition,recapStepHTML,RecapPresenter} from '../src/recap.js';
-import {setUpMatch,forcePhase,PHASE} from './helpers.js';
+import {setUpMatch,forcePhase,PHASE,giveResource,must} from './helpers.js';
 import {V2_RULES} from '../src/constants.js';
 import {newMatch,dispatch} from '../src/engine.js';
 
@@ -33,7 +33,7 @@ function addBattle(s,id) {
 
 test('reconnect retains EVERY intervening action chronologically, without a browser-local cursor',()=>{
   const s=history(),view=projectForPlayer(s,'WHITE'),before=JSON.stringify(s),recap=reconnectRecap(view,'WHITE');
-  assert.deepEqual(recap.steps.map(x=>x.kind),['payment','move','move','pass']);
+  assert.deepEqual(recap.steps.map(x=>x.kind),['payment','move','move']);
   assert.deepEqual(recap.steps.filter(x=>x.kind==='move').map(x=>[x.origin,x.destination]),[['h8','f6'],['f6','e5']]);
   assert.deepEqual(reconnectRecap(structuredClone(view),'WHITE'),recap);
   assert.equal(reconnectRecap(projectForPlayer(s,'BLACK'),'BLACK').steps.length,0);
@@ -105,7 +105,7 @@ test('pause, backwards navigation, skip and late timers cannot change a saved ga
 });
 test('reduced motion keeps every explanation statically without an artificial wait',()=>{
   const s=history();addBattle(s,'static');const c=clock(),renders=[];const p=new RecapPresenter({...c,render:(step,position)=>renders.push(position)});
-  p.show(reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE').steps,{reducedMotion:true});assert.equal(c.pending(),0);assert.equal(renders.at(-1).combatStage,'complete');while(p.busy)p.next();assert.equal(renders.length,5);
+  p.show(reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE').steps,{reducedMotion:true});assert.equal(c.pending(),0);assert.equal(renders.at(-1).combatStage,'complete');while(p.busy)p.next();assert.equal(renders.length,4);
 });
 test('manual stepping while paused shows a complete readable battle; Play restarts its saved sequence',()=>{
   const s=history();addBattle(s,'paused-battle');const c=clock(),renders=[];
@@ -116,7 +116,97 @@ test('manual stepping while paused shows a complete readable battle; Play restar
   p.resume();assert.equal(renders.at(-1).staticFrame,false);assert.equal(renders.at(-1).combatStage,'opening');p.finish();
 });
 test('newly published actions join a playing recap exactly once',()=>{
-  const s=history(),recap=reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE'),c=clock();let painted=0;
+  const s=history(4),recap=reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE'),c=clock();let painted=0;
   const p=new RecapPresenter({...c,render:()=>painted++});p.show(recap.steps);p.append(recap.steps);assert.equal(painted,1);
-  recordEvent(s,'ActorPassed',{player:'GREEN',phase:'SIEGE',automatic:false});const extra=reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE',{afterSequence:recap.through});p.append(extra.steps);p.append(extra.steps);assert.equal(p.steps.length,5);assert.equal(p.index,0);
+  recordEvent(s,'ActorPassed',{player:'GREEN',phase:'SIEGE',automatic:false});const extra=reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE',{afterSequence:recap.through});p.append(extra.steps);p.append(extra.steps);assert.equal(p.steps.length,4);assert.equal(p.index,0);
+});
+
+test('a Counter, two King moves and Finish preserve historical Spades after cleanup, even mid-recap',()=>{
+  let s=forcePhase(setUpMatch('pool-king',V2_RULES),PHASE.MOBILIZE,'BLACK');
+  const id=giveResource(s,'BLACK','SPADES',8,{counter:true});
+  recordEvent(s,'HarvestCardKept',{player:'BLACK',unit_id:'U-B-001',kept_card_id:id,returned_card_ids:[],counter_sources:['VASSAL']});
+  recordEvent(s,'ActorPassed',{player:'WHITE',phase:PHASE.MOBILIZE,automatic:false});
+  s=must(s,{type:'TAP_RESOURCES',player:'BLACK',card_ids:[id]});
+  for(const destination of ['f6','e5'])s=must(s,{type:'MOBILIZE_UNIT',player:'BLACK',unit_id:'U-B-001',destination});
+  s=must(s,{type:'PASS_PHASE',player:'BLACK'});
+  assert.equal(s.phase,PHASE.STOCKPILE);
+  const view=projectForPlayer(s,'WHITE');
+  delete view.resources_by_id[id]; // The online projection prunes cards now in decks.
+  const {steps}=reconnectRecap(view,'WHITE');
+  assert.deepEqual(steps.map(step=>step.kind),['payment','move','move']);
+  assert.deepEqual(steps.map(step=>step.pool[0]),[[0,9,9],[9,-4,5],[5,-4,1]].map(([before,delta,after])=>
+    ({player:'BLACK',suit:'SPADES',before,delta,after})));
+  assert.equal(steps[0].text,'8 Spades + 1 Counter = 9 Spades');
+  assert.match(recapStepHTML(steps[0]),/card-counter[^>]*>\+1/);
+  assert.equal(steps[1].text,'1 Unit + Level 3 = 4 Spades');
+  assert.match(recapStepHTML(steps[1]),/9 − 4 = /);
+  assert.deepEqual(reconnectRecap(view,'WHITE',{afterSequence:steps[1].sequence}).steps,[steps[2]]);
+});
+
+test('passing a legal Siege is explained to the opponent, tapping alone does not count as attacking',()=>{
+  let s=forcePhase(setUpMatch('pass-siege',V2_RULES),PHASE.SIEGE,'BLACK');
+  s.units_by_id['U-W-001'].square='g7';
+  const id=giveResource(s,'BLACK','SPADES',8);
+  s=must(s,{type:'TAP_RESOURCES',player:'BLACK',card_ids:[id]});
+  s=must(s,{type:'PASS_PHASE',player:'BLACK'});
+  const steps=reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE').steps;
+  assert.deepEqual(steps.map(step=>step.kind),['payment','pass']);
+  assert.equal(steps[1].heading,'Black passed on Siege');
+  assert.match(steps[1].text,/legal target and enough Spades/);
+  assert.match(recapStepHTML(steps[1]),/pass-seal/);
+  assert.deepEqual(reconnectRecap(projectForPlayer(s,'BLACK'),'BLACK').steps,[]);
+});
+
+test('Stockpile waits for every player, includes pre-boundary rows and stays put until continued',()=>{
+  let s=forcePhase(setUpMatch('year-end',V2_RULES),PHASE.STOCKPILE,'BLACK');
+  const id=giveResource(s,'BLACK','SPADES',8,{counter:true}), keep=giveResource(s,'BLACK','HEARTS',5);
+  recordEvent(s,'HarvestCardKept',{player:'BLACK',unit_id:'U-B-001',kept_card_id:id,returned_card_ids:[],counter_sources:['VASSAL']});
+  s=must(s,{type:'CHOOSE_STOCKPILE',player:'BLACK',card_ids:[keep]});
+  const floor=s.event_log.at(-1).sequence;
+  assert.ok(!reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE').steps.some(x=>x.kind==='stockpile'));
+  s=must(s,{type:'CHOOSE_STOCKPILE',player:'WHITE',card_ids:[]});
+  const view=projectForPlayer(s,'WHITE');
+  delete view.resources_by_id[id];
+  const {steps,boundary}=reconnectRecap(view,'WHITE');
+  assert.ok(boundary.sequence>floor);
+  assert.equal(steps.length,1);
+  const step=steps[0];
+  assert.equal(step.kind,'stockpile');assert.equal(step.nextYear,2);assert.equal(step.button,'BLACK');
+  assert.deepEqual(step.order,['BLACK','WHITE']);
+  assert.deepEqual(step.rows.map(r=>r.player),['BLACK','WHITE']);
+  assert.equal(step.rows[0].kept[0].card_id,keep);
+  assert.deepEqual(step.rows[0].discarded,[{card_id:id,suit:'SPADES',face_value:8,has_counter:true}]);
+  assert.match(recapStepHTML(step),/You.*None.*None/s);
+  const c=clock(),p=new RecapPresenter({...c,render:()=>{}});
+  p.show(steps);
+  s=must(s,{type:'DRAW_HARVEST',player:'BLACK',unit_id:'U-B-001',deck:'BLACK'});
+  const extra=reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE',{afterSequence:step.sequence});
+  p.append(extra.steps);c.advance(60000);
+  assert.equal(p.index,0);assert.equal(c.pending(),0);p.next();
+  assert.equal(p.steps[p.index].kind,'draw');p.back();assert.equal(c.pending(),0);
+  view.rules.resource_hands_public=false;
+  const privateRows=reconnectRecap(view,'WHITE').steps[0].rows;
+  assert.deepEqual(privateRows[0].kept,[{hidden:true}]);assert.deepEqual(privateRows[0].discarded,[{hidden:true}]);
+});
+
+test('only genuine Poker and Ransom declines appear; Ransom proceeds fund a private Recruit',()=>{
+  const s=history(4);
+  const event=(type,payload,visibility)=>recordEvent(s,type,payload,visibility);
+  event('PokerDeclarationsFinished',{player:'RED',automatic:true});
+  event('PokerDeclarationsFinished',{player:'GREEN',automatic:false});
+  event('PokerHandDeclared',{player:'BLACK',card_ids:[],kind:'PAIR'});
+  event('PokerDeclarationsFinished',{player:'BLACK',automatic:false});
+  event('ResourceCardsTapped',{player:'GREEN',suit:'DIAMONDS',value:8,card_ids:[]});
+  event('HostageRansomed',{buyer:'GREEN',captor:'BLACK',cost:8,proceeds:4,noble_id:'NC-J-S-A'});
+  event('RansomDeclined',{player:'GREEN',automatic:false});
+  event('RansomDeclined',{player:'RED',automatic:true});
+  event('ResourceCardsTapped',{player:'BLACK',suit:'DIAMONDS',value:5,card_ids:[]});
+  s.current_actor='BLACK';
+  event('NobleRecruited',{player:'BLACK',noble_id:'NC-Q-H-A',cost:8},'BLACK');
+  event('ActorPassed',{player:'BLACK',phase:'RECRUIT',automatic:false});
+  const steps=reconnectRecap(projectForPlayer(s,'WHITE'),'WHITE').steps;
+  assert.deepEqual(steps.filter(s=>s.kind==='pass').map(s=>s.heading),['Green declined Poker','Green declined Ransom']);
+  assert.deepEqual(steps.find(s=>s.heading==='Green paid Ransom').pool.map(p=>p.after),[0,4]);
+  assert.deepEqual(steps.at(-1).pool,[{player:'BLACK',suit:'DIAMONDS',before:9,delta:-8,after:1}]);
+  assert.doesNotMatch(JSON.stringify(steps),/NC-Q-H-A/);
 });

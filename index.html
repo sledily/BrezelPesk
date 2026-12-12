@@ -97,7 +97,7 @@
       <p id="recap-context" class="recap-context"></p>
       <div id="recap-step" class="recap-step" aria-live="polite"></div>
       <div class="recap-controls"><button id="recap-back" class="button quiet">Previous</button><button id="recap-pause" class="button">Pause</button><button id="recap-next" class="button primary">Next action</button><button id="recap-skip" class="button quiet">Skip to current board</button></div>
-      <p class="recap-footnote">Recorded actions and original dice. The board behind this replay is the current position.</p>
+      <p id="recap-order" class="story-order" hidden></p>
     </dialog>
 
     <dialog id="inspection-dialog" class="game-dialog inspection-dialog" aria-label="Card or Unit inspection">
@@ -112,16 +112,6 @@
         <h2 id="handoff-title">Pass the device</h2>
         <p id="handoff-text"></p>
         <button id="accept-handoff" class="button primary large">Ready</button>
-      </div>
-    </div>
-
-    <div id="phase-notice" class="phase-notice" role="dialog" aria-modal="true" aria-labelledby="phase-notice-title" hidden>
-      <div class="phase-notice-card">
-        <p id="phase-notice-eyebrow" class="eyebrow"></p>
-        <h2 id="phase-notice-title"></h2>
-        <p id="phase-notice-text"></p>
-        <p id="phase-notice-reason" class="phase-notice-reason"></p>
-        <button id="dismiss-phase-notice" class="button primary full">Continue</button>
       </div>
     </div>
 

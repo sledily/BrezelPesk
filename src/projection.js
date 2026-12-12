@@ -55,7 +55,10 @@ export function projectForPlayer(state, viewer, { revealComplete = state.status 
     if (event.visibility === "PUBLIC" || event.visibility === viewer || revealComplete) return event;
     const entry = event.payload.chronicle;
     const chronicle = entry?.public_text ? { player: entry.player, section: entry.section, text: entry.public_text } : null;
-    return { ...event, payload: { hidden: true, ...(chronicle ? { chronicle } : {}) } };
+    // The price already appears in the public Rec(n) [XX] entry. Expose
+    // it numerically for replay without revealing the drawn Noble.
+    const price = event.type === "NobleRecruited" && chronicle ? {cost:event.payload.cost} : {};
+    return { ...event, payload: { hidden: true, ...price, ...(chronicle ? { chronicle } : {}) } };
   });
   return view;
 }

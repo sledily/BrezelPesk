@@ -32,7 +32,7 @@ function loadUI({motion=false}={}) {
     close() { this.open = false; this.listeners.close?.(); }
   }
   for (const match of html.matchAll(/id="([^"]+)"/g)) elements.set(match[1], new Element(match[1]));
-  for (const id of ["handoff", "phase-notice", "online-strip", "online-lobby", "phase-transition", "table-story"]) elements.get(id).hidden = true;
+  for (const id of ["handoff", "online-strip", "online-lobby", "phase-transition", "table-story"]) elements.get(id).hidden = true;
   elements.get("online-create-count").value = "4";
   elements.get("online-create-seat").value = "WHITE";
   const app = new Element("app-shell");
@@ -43,7 +43,7 @@ function loadUI({motion=false}={}) {
     window: { matchMedia:()=>({matches:!motion,addEventListener(){}}), setTimeout(fn,ms) {const timer={fn,ms,cancelled:false};timers.push(timer);return timer;}, clearTimeout(timer) {if(timer)timer.cancelled=true;}, setInterval() {}, clearInterval() {}, confirm() { return true; } },
     navigator: {}, crypto: { getRandomValues(array) { return array; } },
   });
-  const expose = 'globalThis.ui = { recapPresenter, startPersonalRecap, combatPresenter, clearPresentation, applyOnlinePayload, render, renderActiveGames, renderOnlineLobby, renderOnlineChrome, run, selectHarvestCard, cancelResourceSelection, openStockpilePanel, saveStockpilePlan, undoLastAction, hideHandoff, showHandoff, inspectNoble, closeInspection, handleBoardClick, renderHarvestActions, renderVassalizeActions, renderPlayerSummary, maybeShowPhaseNotice, acknowledgeCurrentPhaseNotice, pendingAutomaticNotices, getState: () => state, setState: (next) => { state = next; selectedResourceIds = new Set(); render(); }, setViewer: (payload) => { onlinePayload = payload; render(); }, setOnline: (payload) => { onlinePayload = payload; onlineClient = {}; renderOnlineChrome(); } };';
+  const expose = 'globalThis.ui = { recapPresenter, startPersonalRecap, combatPresenter, clearPresentation, applyOnlinePayload, render, renderActiveGames, renderOnlineLobby, renderOnlineChrome, run, selectHarvestCard, cancelResourceSelection, openStockpilePanel, saveStockpilePlan, undoLastAction, hideHandoff, showHandoff, inspectNoble, closeInspection, handleBoardClick, renderHarvestActions, renderVassalizeActions, renderPlayerSummary, getState: () => state, setState: (next) => { state = next; selectedResourceIds = new Set(); render(); }, setViewer: (payload) => { onlinePayload = payload; render(); }, setOnline: (payload) => { onlinePayload = payload; onlineClient = {}; renderOnlineChrome(); } };';
   new Script(code.replace(/\}\)\(\);\s*$/, `${expose}\n})();`)).runInContext(context);
   return { ui: context.ui, elements, app, html, timers };
 }
@@ -97,28 +97,19 @@ test("Vassal controls render names and cost explanations without generic ranks",
   assert.doesNotMatch(elements.get("action-controls").innerHTML, /Rank|rank-pips|physical-rank/);
 });
 
-test("automatic explanations wait for the next legal action and require one click each", async () => {
-  const { ui, elements, app } = loadUI();
-  const state = setUpMatch("ui-notices", { automatic_passes: true, harvest_order: "STANDARD_V15" });
-  giveResource(state, PLAYER.WHITE, SUIT.SPADES, 9);
-  forcePhase(state, PHASE.BUILD);
+test("automatic skips never block the next decision or open an empty recap", async () => {
+  const {ui,elements,app}=loadUI();
+  const state=forcePhase(setUpMatch("ui-notices",V2_RULES),PHASE.BUILD);
+  const card=giveResource(state,PLAYER.WHITE,SUIT.SPADES,9);
   settleAutomaticPhases(state);
-  ui.setState(state);
-  ui.hideHandoff();
-  assert.equal(ui.getState().phase, PHASE.MOBILIZE);
-  assert.equal(elements.get("phase-notice").hidden, false);
-  assert.equal(app.inert, true);
-  const count = ui.pendingAutomaticNotices().length;
-  const before = ui.getState();
-  assert.equal(await ui.run({ type: "PASS_PHASE", player: PLAYER.WHITE }), false, "an underlying action is blocked until notices are dismissed");
-  assert.equal(ui.getState(), before);
-  ui.acknowledgeCurrentPhaseNotice();
-  assert.equal(ui.pendingAutomaticNotices().length, count - 1);
-  assert.equal(elements.get("phase-notice").hidden, false);
-  for (let i = 1; i < count; i++) ui.acknowledgeCurrentPhaseNotice();
-  assert.equal(elements.get("phase-notice").hidden, true);
-  assert.equal(app.inert, false);
-  assert.equal(ui.getState(), before, "acknowledgements do not move the game or end another turn");
+  assert.ok(state.automatic_notices.length>2);
+  assert.equal(state.phase,PHASE.MOBILIZE);
+  ui.setState(state);ui.hideHandoff();
+  assert.equal(ui.startPersonalRecap(),false);
+  assert.ok(!elements.get('recap-dialog').open);
+  assert.equal(app.inert,false);
+  assert.equal(await ui.run({type:'TAP_RESOURCES',player:PLAYER.WHITE,card_ids:[card]}),true);
+  assert.equal(ui.getState().players.WHITE.seasonal_pools.SPADES,9);
 });
 
 test("Court inspection is owner-only, stays face down at rest and clears on handover", () => {
@@ -415,13 +406,18 @@ test('shared-device Quarter handover follows combat presentation and cannot chan
   assert.equal(elements.get('handoff-title').textContent,'Black to act');assert.equal(JSON.stringify(ui.getState()),saved);
   assert.match(elements.get('current-action-summary').textContent,/Black · Choose Quarter/);
   assert.equal(await ui.run({type:'CHOOSE_QUARTER',player:'BLACK',quarter:true}),false,'Ready is still required for private handover');
-  ui.hideHandoff();assert.equal(await ui.run({type:'CHOOSE_QUARTER',player:'BLACK',quarter:true}),true);
+  ui.hideHandoff();
+  assert.equal(ui.startPersonalRecap(),true);
+  ui.recapPresenter.finish();
+  assert.match(elements.get('combat-presentation').innerHTML,/must choose Quarter/);
+  assert.equal(JSON.stringify(ui.getState()),saved);
+  assert.equal(await ui.run({type:'CHOOSE_QUARTER',player:'BLACK',quarter:true}),true);
   assert.equal(ui.getState().pending_combat,null);assert.equal(ui.getState().players.BLACK.dungeon_noble_id,'NC-J-D');
   assert.match(elements.get('combat-presentation').innerHTML,/Noble is in the victor’s Dungeon/);
 });
 
 test('a reconnect opens a personal recap and rejects gameplay until playback is finished or skipped',async()=>{
-  const {ui,elements}=loadUI();const state=forcePhase(setUpMatch('recap-ui',V2_RULES),PHASE.MOBILIZE);
+  const {ui,elements}=loadUI();const state=forcePhase(setUpMatch('recap-ui',V2_RULES),PHASE.MOBILIZE,PLAYER.BLACK);
   ui.setState(state);ui.hideHandoff();
   assert.equal(ui.startPersonalRecap(),true);assert.equal(elements.get('recap-dialog').open,true);
   const before=JSON.stringify(ui.getState());assert.equal(await ui.run({type:'PASS_PHASE',player:state.current_actor}),false);
@@ -429,7 +425,7 @@ test('a reconnect opens a personal recap and rejects gameplay until playback is 
 });
 
 test('pausing and resuming a recap preserves its existing illustration and animation frame',()=>{
-  const {ui,elements}=loadUI({motion:true});ui.setState(forcePhase(setUpMatch('recap-pausing',V2_RULES),PHASE.MOBILIZE));ui.hideHandoff();
+  const {ui,elements}=loadUI({motion:true});ui.setState(forcePhase(setUpMatch('recap-pausing',V2_RULES),PHASE.MOBILIZE,PLAYER.BLACK));ui.hideHandoff();
   assert.equal(ui.startPersonalRecap(),true);const writes=elements.get('recap-step').htmlWrites;
   ui.recapPresenter.pause();assert.equal(elements.get('recap-step').htmlWrites,writes);
   assert.match(elements.get('recap-step').className,/paused/);
@@ -442,4 +438,53 @@ test('reconnecting again with an unchanged published revision still offers the c
   const payload={game:state,room:{code:'ABC234',status:'ACTIVE',revision:1,seats:{}},viewer:{role:'PLAYER',seat:'BLACK',private_revision:1,can_undo:false}};
   ui.applyOnlinePayload(payload,{force:true,reconnect:true});assert.equal(elements.get('recap-dialog').open,true);const originalCount=ui.recapPresenter.steps.length;
   ui.recapPresenter.finish();ui.applyOnlinePayload(payload,{reconnect:true});assert.equal(elements.get('recap-dialog').open,true);assert.equal(ui.recapPresenter.steps.length,originalCount);ui.recapPresenter.finish();
+});
+
+test('shared-device Stockpile stays private until Ready and opens only once on arrival at Harvest',async()=>{
+  const {ui,elements}=loadUI({motion:true});
+  const state=forcePhase(setUpMatch('recap-handoff',V2_RULES),PHASE.STOCKPILE,PLAYER.BLACK);
+  const card=giveResource(state,PLAYER.BLACK,SUIT.HEARTS,7);
+  const dialog=elements.get('recap-dialog');
+  ui.setState(state);ui.hideHandoff();
+  assert.ok(await ui.run({type:'CHOOSE_STOCKPILE',player:'BLACK',card_ids:[card]}));
+  ui.hideHandoff();
+  assert.ok(!dialog.open);
+  assert.ok(await ui.run({type:'CHOOSE_STOCKPILE',player:'WHITE',card_ids:[]}));
+  assert.equal(elements.get('handoff').hidden,false);
+  assert.ok(!dialog.open);
+  ui.hideHandoff();
+  assert.equal(dialog.open,true);
+  assert.match(elements.get('recap-step').innerHTML,/Stockpile &amp; Discard/);
+  assert.equal(elements.get('recap-order').textContent,'Button: You · You → White');
+  assert.equal(elements.get('recap-next').textContent,'Go to Year 2 Harvest');
+  assert.equal(elements.get('recap-pause').hidden,true);
+  assert.equal(elements.get('recap-skip').hidden,true);
+  const before=JSON.stringify(ui.getState());
+  elements.get('recap-next').listeners.click();
+  ui.render();
+  assert.equal(dialog.open,false);
+  assert.equal(JSON.stringify(ui.getState()),before);
+  assert.equal(ui.getState().phase,PHASE.HARVEST);
+});
+
+test('a live opponent pass opens once and an unchanged poll does not reopen it',()=>{
+  const {ui,elements}=loadUI();ui.hideHandoff();
+  const game=forcePhase(setUpMatch('recap-live',V2_RULES),PHASE.SIEGE,PLAYER.BLACK);
+  game.units_by_id['U-W-001'].square='g7';
+  giveResource(game,PLAYER.BLACK,SUIT.SPADES,8);
+  const payload={game,room:{code:'ABC234',status:'ACTIVE',revision:1,seats:{}},viewer:{role:'PLAYER',seat:'WHITE',private_revision:1,can_undo:false}};
+  ui.applyOnlinePayload(payload,{force:true});
+  assert.ok(!elements.get('recap-dialog').open);
+  const result=dispatch(game,{type:'PASS_PHASE',player:'BLACK'});
+  assert.equal(result.ok,true);
+  const updated={...payload,game:result.state,room:{...payload.room,revision:2}};
+  ui.applyOnlinePayload(updated);
+  assert.equal(elements.get('recap-dialog').open,true);
+  assert.match(elements.get('recap-step').innerHTML,/Black passed on Siege/);
+  assert.equal(ui.recapPresenter.steps.length,1);
+  ui.recapPresenter.finish();ui.applyOnlinePayload(updated,{force:true});
+  assert.equal(elements.get('recap-dialog').open,false);
+  ui.applyOnlinePayload(updated,{reconnect:true});
+  assert.equal(elements.get('recap-dialog').open,true);
+  ui.recapPresenter.finish();
 });

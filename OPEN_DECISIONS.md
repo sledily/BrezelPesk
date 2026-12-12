@@ -10,7 +10,7 @@ This register prevents provisional software behavior from quietly becoming a tab
 - In v1.5, a legal whole hand is automatically retained at Stockpile. The loss of voluntary discards is an explicitly accepted digital rules exception.
 - The button passes only after Stockpile/Discard at the end of the Year.
 - Resource Cards cannot be tapped merely to cycle them when no substantive action is available.
-- Unavailable phases advance automatically; their explanations are presented one at a time at the affected player’s next legal decision. Automatic completion publishes the turn and ends Undo.
+- Unavailable phases advance silently. The recap distinguishes declining an available action from finishing after acting. Every Year closes with one shared Stockpile & Discard summary before Harvest.
 
 ## Current configurable or isolated defaults
 
