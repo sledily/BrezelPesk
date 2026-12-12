@@ -5,6 +5,8 @@ import { Script, createContext } from "node:vm";
 import { PHASE, PLAYER, SUIT, V2_RULES } from "../src/constants.js";
 import { settleAutomaticPhases, dispatch, newMatch } from "../src/engine.js";
 import { forcePhase, giveResource, setUpMatch, addUnit } from "./helpers.js";
+import { RoomStore } from '../src/rooms.js';
+import { effectiveCardValue } from '../src/rules.js';
 import { publishedUndoFixture } from "../test-support/published-undo.js";
 
 // A lightweight DOM host runs the real standalone UI. These are interaction
@@ -407,12 +409,16 @@ test('shared-device Quarter handover follows combat presentation and cannot chan
   assert.match(elements.get('current-action-summary').textContent,/Black · Choose Quarter/);
   assert.equal(await ui.run({type:'CHOOSE_QUARTER',player:'BLACK',quarter:true}),false,'Ready is still required for private handover');
   ui.hideHandoff();
-  assert.equal(ui.startPersonalRecap(),true);
+  assert.equal(ui.recapPresenter.busy,true);
   ui.recapPresenter.finish();
   assert.match(elements.get('combat-presentation').innerHTML,/must choose Quarter/);
   assert.equal(JSON.stringify(ui.getState()),saved);
   assert.equal(await ui.run({type:'CHOOSE_QUARTER',player:'BLACK',quarter:true}),true);
   assert.equal(ui.getState().pending_combat,null);assert.equal(ui.getState().players.BLACK.dungeon_noble_id,'NC-J-D');
+  assert.match(elements.get('combat-presentation').innerHTML,/Noble is in the victor’s Dungeon/);
+  ui.hideHandoff();
+  assert.deepEqual(Array.from(ui.recapPresenter.steps,s=>s.heading),['Black granted Quarter']);
+  ui.recapPresenter.finish();
   assert.match(elements.get('combat-presentation').innerHTML,/Noble is in the victor’s Dungeon/);
 });
 
@@ -465,6 +471,93 @@ test('shared-device Stockpile stays private until Ready and opens only once on a
   assert.equal(dialog.open,false);
   assert.equal(JSON.stringify(ui.getState()),before);
   assert.equal(ui.getState().phase,PHASE.HARVEST);
+});
+
+// A real four-seat game. Each King harvests enough Spades to move, so all
+// four seats receive an ordinary handover without an intervening pass.
+function fourSeatTurns() {
+  const code='ABC234', core=new RoomStore({codeFactory:()=>code});
+  const players={WHITE:core.create({playerCount:4,playerName:'White',seat:'WHITE',seed:'recap-3'})};
+  for(const seat of ['GREEN','BLACK','RED'])players[seat]=core.join(code,{seat,playerName:seat});
+  core.start(code,players.WHITE.token);
+  const state=()=>core.get(code).committed_state;
+  const view=seat=>core.view(code,players[seat].token);
+  const play=(seat,action)=>core.command(code,players[seat].token,action);
+  const finish=seat=>core.pass(code,players[seat].token);
+  const order=['WHITE','RED','BLACK','GREEN'];
+  const destinations={WHITE:'c3',RED:'c6',BLACK:'f6',GREEN:'f3'};
+  while(state().status==='SETUP')play(state().current_actor,{type:'CHOOSE_SOVEREIGN',noble_id:state().sovereign_pool_ids[0]});
+  const turns=[];
+  for(const seat of order){
+    const game=state();
+    const draw={type:'DRAW_HARVEST',unit_id:game.harvest.remaining_unit_ids[0],deck:'BLACK'};
+    const offer=play(seat,draw).game;
+    const card=offer.harvest.offer_ids.find(id=>offer.resources_by_id[id].suit===SUIT.SPADES && effectiveCardValue(offer.resources_by_id[id])>=4);
+    const keep={type:'KEEP_HARVEST_CARD',card_id:card};
+    const before=view('WHITE');
+    play(seat,keep);
+    if(seat==='GREEN')turns.push({seat:'WHITE',before,after:view('WHITE'),game,actions:[draw,keep]});
+  }
+  for(const [index,actor] of order.slice(0,3).entries()){
+    const seat=order[index+1],game=state(),before=view(seat);
+    const tap={type:'TAP_RESOURCES',card_ids:game.players[actor].resource_hand_ids};
+    const move={type:'MOBILIZE_UNIT',unit_id:game.players[actor].unit_ids[0],destination:destinations[actor]};
+    play(actor,tap);play(actor,move);finish(actor);
+    turns.push({seat,before,after:view(seat),game,actions:[tap,move,{type:'PASS_PHASE'}]});
+  }
+  return turns;
+}
+
+test('connected players get only new steps on ordinary handovers in every seat; manual replay stays complete',()=>{
+  for(const {seat,before,after} of fourSeatTurns()){
+    const {ui,elements}=loadUI();ui.hideHandoff();
+    assert.equal(before.viewer.is_your_turn,false);assert.equal(after.viewer.is_your_turn,true);
+    ui.applyOnlinePayload(before);
+    assert.equal(ui.recapPresenter.steps.length,4,seat);
+    ui.recapPresenter.finish();
+    ui.applyOnlinePayload(after);
+    assert.equal(elements.get('recap-dialog').open,true,seat);
+    const kinds=Array.from(ui.recapPresenter.steps,s=>s.kind);
+    assert.deepEqual(kinds,seat==='WHITE'?['draw','harvest']:['payment','move'],seat);
+    ui.applyOnlinePayload(after,{force:true});
+    assert.equal(ui.recapPresenter.steps.length,2);
+    ui.recapPresenter.finish();ui.applyOnlinePayload(after,{force:true});
+    assert.equal(elements.get('recap-dialog').open,false,seat);
+    assert.ok(ui.startPersonalRecap());
+    assert.equal(ui.recapPresenter.steps.length,6,seat);
+  }
+});
+
+test('receiving control during playback appends the new actions once without restarting',()=>{
+  const {ui}=loadUI();ui.hideHandoff();
+  const {before,after}=fourSeatTurns().at(-1);
+  ui.applyOnlinePayload(before);ui.recapPresenter.next();
+  ui.applyOnlinePayload(after);ui.applyOnlinePayload(after,{force:true});
+  assert.equal(ui.recapPresenter.index,1);
+  assert.equal(new Set(ui.recapPresenter.steps.map(s=>s.eventId)).size,6);
+  assert.equal(ui.recapPresenter.steps.length,6);
+  ui.recapPresenter.finish();
+});
+
+test('one shared device waits for Ready and keeps all four personal histories independent',async()=>{
+  const {ui,elements}=loadUI();
+  const turns=fourSeatTurns();
+  ui.setState(turns[0].game);ui.hideHandoff();
+  for(const {seat,actions} of turns){
+    for(const action of actions)assert.ok(await ui.run({...action,player:ui.getState().current_actor}));
+    assert.equal(ui.getState().current_actor,seat);
+    assert.equal(elements.get('handoff').hidden,false);
+    assert.ok(!elements.get('recap-dialog').open);
+    ui.hideHandoff();
+    assert.equal(elements.get('recap-dialog').open,true,seat);
+    const automatic=Array.from(ui.recapPresenter.steps,s=>s.eventId);
+    assert.equal(automatic.length,6,seat);
+    ui.recapPresenter.finish();ui.render();
+    assert.equal(elements.get('recap-dialog').open,false);
+    assert.ok(ui.startPersonalRecap());
+    assert.deepEqual(Array.from(ui.recapPresenter.steps,s=>s.eventId),automatic);
+    ui.recapPresenter.finish();
+  }
 });
 
 test('a live opponent pass opens once and an unchanged poll does not reopen it',()=>{

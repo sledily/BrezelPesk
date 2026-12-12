@@ -324,6 +324,18 @@ try {
     assert.equal(await target.locator(`[data-resource-id="${selected}"]`).count(),1,'Keep retains the selected physical card');
     for(const rejected of offer.filter(id=>id!==selected))assert.equal(await target.locator(`[data-resource-id="${rejected}"]`).count(),0,'rejected cards do not enter the hand');
     assert.equal(await choices.locator('[data-harvest-card]').count(),0,'the completed offer closes, including when an empty Poker window is skipped');
+    assert.equal(await target.locator('#handoff').isVisible(),true);
+    assert.equal(await target.locator('#recap-dialog').isVisible(),false,'the handover conceals the incoming recap');
+    await target.getByRole('button',{name:'Ready',exact:true}).click();
+    await target.locator('#recap-dialog').waitFor({state:'visible'});
+    if(name==='desktop')await target.locator('#recap-pause').click();
+    assert.match(await target.locator('#recap-step h2').innerText(),/White chose a Sovereign/);
+    await target.locator('#recap-next').click();
+    assert.match(await target.locator('#recap-step h2').innerText(),/White drew for the King/);
+    await target.locator('#recap-next').click();
+    assert.match(await target.locator('#recap-step h2').innerText(),/White kept a Harvest card/);
+    await target.locator('#recap-next').click();
+    assert.equal(await target.locator('#recap-dialog').isVisible(),false);
   }
   // Exercise a legacy saved online room through the real HTTP service and UI.
   for (const [name, viewport, code] of [

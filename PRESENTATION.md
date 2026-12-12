@@ -75,7 +75,9 @@ Battle playback uses the saved combatant snapshots, dice and arithmetic. A later
 
 The player can pause, go back, advance, or skip to the current board. Pause retains the existing illustrated frame; manually entering a new step while paused shows its complete result. Explanation length sets a readable pace for ordinary steps, while Combat keeps the approved timing. Playback never dispatches a command, consumes RNG, writes a game save or acknowledges a gameplay opportunity. Current gameplay is locally guarded while the recap is open; other devices are unaffected. Reduced motion presents every explanation statically without an automatic wait. Backgrounding pauses rather than discarding the queue. Reconnecting with an unchanged revision still offers the recap. Spectators have no private participant recap. Hidden recruitment is described using only the public Chronicle wording; private planning and unrevealed Court identities stay excluded.
 
-The same **Since my last turn** control is available during local and online play. An autosave resumed on a shared device starts its recap only after Ready establishes the incoming player's private view.
+When control reaches a connected player, the game opens any outstanding explanations automatically. On a shared device, each incoming seat gets its own recap only after **Ready**, including when resuming an autosave. A live pass or year-end table already offered to that seat is not repeated on handover. New actions arriving during playback append once. Skipping a recap dismisses that queue for automatic playback.
+
+The **Since my last turn** control and a fresh connection always offer the complete personal recap. The per-seat record of offered steps exists only in memory and resets when changing games or rewinding with Undo.
 
 ## Court-inspired visual language
 

@@ -132,7 +132,10 @@ let deferredCourtHandoff = null;
 let routineAnimations = [];
 const recapDialog = document.querySelector('#recap-dialog');
 let pendingReconnectRecap = false;
-let handoffRecapAfter = null;
+let handoffRecapPending = false;
+// A shared device has one independent history per seat. Only automatic
+// playback consults this cache; reconnect and manual review stay complete.
+const offeredRecaps = new Map();
 let localResumeRecap = false;
 try { localResumeRecap = Boolean(localStorage.getItem('dendarv.autosave')); } catch { /* Local play remains available without storage. */ }
 let recapThrough = 0;
@@ -201,7 +204,7 @@ const combatPresenter = new CombatPresenter({
   },
 });
 function clearPresentation() {
-  handoffRecapAfter=null;
+  handoffRecapPending=false;offeredRecaps.clear();
   recapRenderedStep=null;
   recapPresenter.clear();if(recapDialog.open)recapDialog.close();pendingReconnectRecap=false;recapThrough=0;recapScope=null;
   window.clearTimeout(phaseArrivalTimer);window.clearTimeout(storyTimer);phaseArrival=null;
@@ -211,18 +214,33 @@ function clearPresentation() {
   for(const animation of routineAnimations)animation.cancel();routineAnimations=[];
 }
 function reducedMotion(){return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;}
-function startPersonalRecap({afterSequence=null, live=false}={}) {
-  const viewer=onlinePayload?.viewer.role==='PLAYER'?onlinePayload.viewer.seat:onlinePayload?null:privateViewer();
+function personalRecap(view,viewer,{automatic=false,afterSequence=null,live=false}={}) {
+  const recap=reconnectRecap(view,viewer,{afterSequence});
+  if(live && !recap.steps.some(s=>s.kind==='pass'||s.kind==='stockpile'))return [];
+  const seen=offeredRecaps.get(viewer) ?? new Set();
+  // Retire old entries at the player's own boundary, never at another
+  // player's live pass: ordinary actions before that pass may still be due.
+  for(const sequence of seen)if(sequence<=recap.boundary?.sequence)seen.delete(sequence);
+  const steps=automatic ? recap.steps.filter(s=>!seen.has(s.sequence)) : recap.steps;
+  for(const step of steps)seen.add(step.sequence);
+  offeredRecaps.set(viewer,seen);
+  recapThrough=recap.through;
+  return steps;
+}
+function startPersonalRecap(options={}) {
+  const viewer=privateViewer();
   if(!viewer||!dom.handoff.hidden)return false;
   const view=onlinePayload?state:projectForPlayer(state,viewer,{revealComplete:false});
-  const recap=reconnectRecap(view,viewer,{afterSequence});
-  if(live && !recap.steps.some(s=>s.kind==='pass'||s.kind==='stockpile'))return false;
-  recapThrough=recap.through;recapScope=onlinePayload?`${onlinePayload.room.code}:${viewer}`:`${state.match_id}:${viewer}`;
-  if(!recap.steps.length)return false;
-  closeInspection();combatPresenter.clear();combatPanel.hidden=true;combatPanel.innerHTML='';
+  const steps=personalRecap(view,viewer,options);
+  if(!steps.length)return false;
+  recapScope=onlinePayload?`${onlinePayload.room.code}:${viewer}`:`${state.match_id}:${viewer}`;
+  closeInspection();
+  if(!options.automatic || combatPresenter.busy || state.phase!==PHASE.SIEGE || steps.some(s=>s.kind==='combat')){
+    combatPresenter.clear();combatPanel.hidden=true;combatPanel.innerHTML='';
+  }
   document.querySelector('#recap-title').textContent='Since your last turn';
   recapRenderedStep=null;
-  recapPresenter.show(recap.steps,{reducedMotion:reducedMotion()});
+  recapPresenter.show(steps,{reducedMotion:reducedMotion()});
   if(!recapDialog.open)recapDialog.showModal();
   document.querySelector('#recap-next').focus({preventScroll:true});
   return true;
@@ -247,22 +265,33 @@ function renderEventPresentation(anchors={units:new Map(),cards:new Map(),offers
   const phase=phaseTransition(transition.previous,state);
   if(phase)phaseArrival=phase;
   if(pendingReconnectRecap){pendingReconnectRecap=false;if(!recapPresenter.busy&&startPersonalRecap())return;}
+  const handover=transition.events.length>0 && transition.previous.actor!==state.current_actor
+    && state.status==='ACTIVE' && state.current_actor && !state.pending_resignation;
+  const myTurn=handover && onlinePayload && onlinePlayerCanAct() && privateViewer()===state.current_actor;
+  // Quarter and Conquest can interrupt a turn without ending it. The
+  // outgoing player already saw the battle or made the choice themselves.
+  if(handover && (!onlinePayload || privateViewer()===transition.previous.actor)
+      && (state.pending_combat || state.pending_conquest || transition.events.some(e=>
+        ['NobleCaptured','NobleKilledInBattle','ConquestResolved'].includes(e.type)))){
+    const seen=offeredRecaps.get(transition.previous.actor) ?? new Set();
+    for(const event of transition.events)if(event.type!=='PhaseStarted')seen.add(event.sequence);
+    offeredRecaps.set(transition.previous.actor,seen);
+  }
   if(recapPresenter.busy){
     const viewer=onlinePayload?.viewer.seat;
     if(viewer && recapScope===`${onlinePayload.room.code}:${viewer}` && state.event_log.at(-1)?.sequence>recapThrough){
-      const extra=reconnectRecap(state,viewer,{afterSequence:recapThrough});
-      recapThrough=extra.through;
-      recapPresenter.append(extra.steps);
+      recapPresenter.append(personalRecap(state,viewer,{automatic:true,afterSequence:myTurn?null:recapThrough}));
     }
     return;
   }
-  // Show new passes and the Year-end table even to a connected player.
-  // On a shared device, wait for Ready before identifying the incoming seat.
-  if(transition.events.some(e=>e.type==='YearStarted' ||
+  // The receiving seat gets all outstanding actions, not just the latest
+  // publication. Never project its private view before Ready on a shared device.
+  if(handover && !onlinePayload)handoffRecapPending=true;
+  else if(myTurn){
+    if(startPersonalRecap({automatic:true}))return;
+  } else if(transition.events.some(e=>e.type==='YearStarted' ||
       (['ActorPassed','PokerDeclarationsFinished','RansomDeclined'].includes(e.type) && e.payload.automatic===false && e.payload.player!==privateViewer()))) {
-    const afterSequence=transition.previous.sequence;
-    if(!onlinePayload && transition.previous.actor!==state.current_actor)handoffRecapAfter=afterSequence;
-    else if(startPersonalRecap({afterSequence,live:true}))return;
+    if(startPersonalRecap({automatic:true,afterSequence:transition.previous.sequence,live:true}))return;
   }
   if(transition.restored)combatPresenter.show(transition.restored,{reducedMotion:true});
   if(transition.combat)combatPresenter.show(transition.combat,{reducedMotion:reducedMotion()});
@@ -467,8 +496,8 @@ function hideHandoff() {
   dom.handoff.hidden = true;
   document.querySelector(".app-shell").inert = false;
   if(localResumeRecap){localResumeRecap=false;pendingReconnectRecap=true;}
-  else if(handoffRecapAfter!==null)startPersonalRecap({afterSequence:handoffRecapAfter,live:true});
-  handoffRecapAfter=null;
+  else if(handoffRecapPending)startPersonalRecap({automatic:true});
+  handoffRecapPending=false;
   render();showPhaseArrival();
 }
 
