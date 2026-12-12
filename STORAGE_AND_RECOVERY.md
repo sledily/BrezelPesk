@@ -21,6 +21,14 @@ The user approved **five stored games** as the initial count cap on 30 September
 
 These are initial engineering limits, not five guaranteed games of arbitrary length and not certification against an unselected free plan. Histories can grow indefinitely. Capacity errors preserve the previous accepted state and never cause automatic deletion or paid upgrade. The physical database guard remains 256 MiB with the default logical budget; database/index/bloat/backup overhead and provider-specific quota accounting need live-provider validation. Do not silently change stored capacity settings: the database and environment must agree after deliberate operator review.
 
+## Database transfer regression checks
+
+Run `node --test tests/egress.test.js` to measure returned SQL rows during twelve-participant polling, both in six two-player games and three four-player games. Local runs use PGlite; CI uses native PostgreSQL 17. These measurements exclude PostgreSQL/TLS protocol overhead and the separate HTTP responses to browsers. They are regression evidence, not a monthly provider-quota guarantee.
+
+Each read checks the database row version. An unchanged version reuses the saved record in memory, then builds a separate authorized projection for each caller. Another process's private action, notification change, Undo or recovery changes the row version and refreshes the cache. Read failures never fall back to stale data. Deadlines still resolve from the server clock even when the game version has not changed.
+
+Maintenance discovers only deadline timestamps, pending notification identifiers and archive work; administrator listings request metadata. Full room documents are fetched for changed games or actual transactional work. Writes no longer fetch a duplicate full record in a deadline preflight: the existing locked transaction performs that check. Saved histories, request receipts, credentials, RNG and storage schema are preserved.
+
 ## What a service backup must include
 
 Back up the dedicated application database, not just participant exports. Required tables currently include `dendarv_rooms` (published state, exact private draft/RNG, compact/full Undo, control/recovery verifiers, receipts, archive work and separate audit) and `dendarv_capacity` (the enforced budget). Future application tables must be included too.

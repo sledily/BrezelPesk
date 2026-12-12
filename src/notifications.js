@@ -87,40 +87,38 @@ export class NotificationDelivery {
   async process() {
     if(!this.send) return false;
     let pending=false;
-    for(const {code} of await this.storage.inventory()) {
-      let snapshot;
-      try {snapshot=await this.storage.read(code);}catch{pending=true;continue;}
-      for(const person of Object.keys(snapshot?.notifications?.jobs??{})) {
-        try {
-          const claim=await this.storage.transact(code,async stored=>{
-            const data=structuredClone(stored), n=data?.notifications, job=n?.jobs[person], sub=n?.subscriptions[person];
-            if(!job || job.status!=='pending') return {result:null};
-            const owner=Object.values(data.room.seats).find(p=>p?.participant_id===person);
-            if(!sub || sub.id!==job.subscription_id || owner?.token_hash!==sub.token_hash
-              || notificationOpportunities(data.room)[person]?.key!==job.key
-              || this.now()-job.created_at>30*86400000) {
-              delete n.jobs[person];return {write:data,result:null};
-            }
-            // A foreground browser already saw the opportunity; no reminder later.
-            if(this.isPresent(code,person,sub.token_hash)) {job.status='seen';return {write:data,result:null};}
-            if(job.next_attempt>this.now() || job.lease_until>this.now()) {pending=true;return {result:null};}
-            job.lease=randomBytes(16).toString('hex');job.lease_until=this.now()+60000;
-            return {write:data,result:{subscription:sub.subscription,job:structuredClone(job),payload:notificationPayload(data.room,person,job,this.publicOrigin)}};
-          });
-          if(!claim) continue;
-          let status='sent';
-          try { await this.send(claim.subscription,JSON.stringify(claim.payload),claim.job.id); }
-          catch(error) {status=[404,410].includes(error.statusCode)?'expired':'retry';}
-          await this.storage.transact(code,async stored=>{
-            const data=structuredClone(stored),n=data?.notifications,job=n?.jobs[person];
-            if(!job || job.id!==claim.job.id || job.lease!==claim.job.lease) return {result:null};
-            if(status==='expired') {delete n.subscriptions[person];delete n.jobs[person];}
-            else if(status==='sent') {job.status='sent';job.sent_at=this.now();job.lease_until=0;}
-            else {pending=true;job.attempts++;job.lease_until=0;job.next_attempt=this.now()+Math.min(3600000,1000*2**Math.min(job.attempts,12));}
-            return {write:data,result:null};
-          });
-        } catch {pending=true;}
-      }
+    // Discover pending jobs without transferring every room's private history.
+    // The transaction revalidates the current job, session and opportunity.
+    for(const {code,person} of await this.storage.pendingNotifications()) {
+      try {
+        const claim=await this.storage.transact(code,async stored=>{
+          const data=structuredClone(stored), n=data?.notifications, job=n?.jobs[person], sub=n?.subscriptions[person];
+          if(!job || job.status!=='pending') return {result:null};
+          const owner=Object.values(data.room.seats).find(p=>p?.participant_id===person);
+          if(!sub || sub.id!==job.subscription_id || owner?.token_hash!==sub.token_hash
+            || notificationOpportunities(data.room)[person]?.key!==job.key
+            || this.now()-job.created_at>30*86400000) {
+            delete n.jobs[person];return {write:data,result:null};
+          }
+          // A foreground browser already saw the opportunity; no reminder later.
+          if(this.isPresent(code,person,sub.token_hash)) {job.status='seen';return {write:data,result:null};}
+          if(job.next_attempt>this.now() || job.lease_until>this.now()) {pending=true;return {result:null};}
+          job.lease=randomBytes(16).toString('hex');job.lease_until=this.now()+60000;
+          return {write:data,result:{subscription:sub.subscription,job:structuredClone(job),payload:notificationPayload(data.room,person,job,this.publicOrigin)}};
+        });
+        if(!claim) continue;
+        let status='sent';
+        try { await this.send(claim.subscription,JSON.stringify(claim.payload),claim.job.id); }
+        catch(error) {status=[404,410].includes(error.statusCode)?'expired':'retry';}
+        await this.storage.transact(code,async stored=>{
+          const data=structuredClone(stored),n=data?.notifications,job=n?.jobs[person];
+          if(!job || job.id!==claim.job.id || job.lease!==claim.job.lease) return {result:null};
+          if(status==='expired') {delete n.subscriptions[person];delete n.jobs[person];}
+          else if(status==='sent') {job.status='sent';job.sent_at=this.now();job.lease_until=0;}
+          else {pending=true;job.attempts++;job.lease_until=0;job.next_attempt=this.now()+Math.min(3600000,1000*2**Math.min(job.attempts,12));}
+          return {write:data,result:null};
+        });
+      } catch {pending=true;}
     }
     return pending;
   }

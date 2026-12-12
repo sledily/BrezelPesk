@@ -61,18 +61,25 @@ export class PersistentRooms {
     result.viewer.notifications_enabled=Boolean(sub && sub.token_hash===tokenHash(token));
     return result;
   }
-  async view(code, token, spectatorId, visible = false) {
-    code = codeOf(code);
-    await this.reconcileDeadline(code);
-    let data;
+  async readRoom(code) {
+    // Validate the database row version on every read. Only a changed version
+    // transfers the full record, including private state, receipts and history.
     if (this.storage.snapshot) {
       const cached = this.cache.get(code);
       const current = await this.storage.snapshot(code, cached?.version ?? null);
       if (current) {
-        data = current.data ?? cached?.data;
+        const data = current.data ?? cached?.data;
         this.cache.set(code, { version: current.version, data });
-      } else this.cache.delete(code);
-    } else data = await this.storage.read(code);
+        return data;
+      }
+      this.cache.delete(code);
+      return null;
+    }
+    return this.storage.read(code);
+  }
+  async view(code, token, spectatorId, visible = false) {
+    code = codeOf(code);
+    const data = await this.reconcileDeadline(code);
     if (!data) fail('ROOM_NOT_FOUND', 'No online room has that code', 404);
     const person=this.reducer(data).get(code).seats[identifySeat(data.room,token)];
     if(person) {
@@ -84,8 +91,7 @@ export class PersistentRooms {
   async summary(code, token) {
     // Listing remembered games must not announce presence or fetch private game
     // contents into the browser merely to render a link.
-    await this.reconcileDeadline(codeOf(code));
-    const data = await this.storage.read(codeOf(code));
+    const data = await this.reconcileDeadline(codeOf(code));
     if (!data) fail('ROOM_NOT_FOUND', 'No online room has that code', 404);
     const view = this.reducer(data).view(data.room.code, token);
     return { code: view.room.code, name: view.room.name, status: view.room.status,
@@ -105,7 +111,8 @@ export class PersistentRooms {
     const receiptId = hash([tokenHash(principal), id]);
     const fingerprint = hash([action, code, body]);
     code = action === 'create' ? makeCode([credentials.token, id]) : codeOf(code);
-    if(action !== 'create') await this.reconcileDeadline(code);
+    // Deadline reconciliation is already part of the locked transaction below;
+    // a separate preflight would download the same full record a second time.
     try {
       const result = await this.storage.transact(code, async stored => {
         let data = stored ? structuredClone(stored) : null;
@@ -211,9 +218,9 @@ export class PersistentRooms {
     }
   }
   async reconcileDeadline(code) {
-    const snapshot=await this.storage.read(code);
+    const snapshot=await this.readRoom(code);
     const ballot=snapshot?.room.committed_state?.pending_resignation;
-    if(snapshot?.room.status!=='ACTIVE' || !ballot || this.now().getTime()<Date.parse(ballot.deadline)) return;
+    if(snapshot?.room.status!=='ACTIVE' || !ballot || this.now().getTime()<Date.parse(ballot.deadline)) return snapshot;
     try {
       await this.storage.transact(code,async current=>{
         if(!current) return {result:null};
@@ -224,6 +231,7 @@ export class PersistentRooms {
         return {write:next,result:null};
       });
       this.cache.delete(code);this.paused=false;
+      return await this.readRoom(code);
     } catch(error) {
       this.paused=true;
       if(error instanceof RoomError) throw error;
@@ -237,41 +245,34 @@ export class PersistentRooms {
   }
   async processDeadlines() {
     let pending=false;
-    for(const {code} of await this.storage.inventory()) {
+    for(const {code,deadline} of await this.storage.pendingDeadlines()) {
+      if(this.now().getTime()<Date.parse(deadline)) {pending=true;continue;}
       try {
-        await this.reconcileDeadline(code);
-        const data=await this.storage.read(code);
+        const data=await this.reconcileDeadline(code);
         if(data?.room.status==='ACTIVE' && data.room.committed_state?.pending_resignation) pending=true;
       } catch {pending=true;}
     }
     return pending;
   }
   async export(code, token) {
-    await this.reconcileDeadline(codeOf(code));
-    const data = await this.storage.read(codeOf(code));
+    const data = await this.reconcileDeadline(codeOf(code));
     if (!data) fail('ROOM_NOT_FOUND','No online room has that code',404);
     if (!identifySeat(data.room, token)) fail('PARTICIPANT_REQUIRED','An authenticated participant is required',403);
     this.project(data, token); // includes terminal access expiry
-    return gameRecord(data.room);
+    return structuredClone(gameRecord(data.room));
   }
   async adminInventory() {
-    const rows = [];
-    for (const row of await this.storage.inventory()) {
-      const data = await this.storage.read(row.code);
-      if (!data) continue;
-      rows.push({ ...row, name: data.room.name ?? row.code, status: data.room.status,
-        ended_at: data.room.ended_at ?? null, deleted_at: data.room.deleted_at ?? null,
-        archive_status: data.archive?.status ?? null, archive_attempts: data.archive?.attempts ?? 0,
-        archive_failure: this.archiveFailures.get(row.code) ?? null });
-    }
+    const rows = (await this.storage.inventory({details:true})).map(row => ({...row,
+      archive_failure: this.archiveFailures.get(row.code) ?? null}));
     return { rooms: rows.sort((a,b)=>a.code.localeCompare(b.code)), limits: this.storage.limits };
   }
   async archiveFiles() {
     // Terminal snapshots are immutable. Read the collection without changing retention
     // or receipts. A pending formatter is retried here for download only, never saved.
     const records = [];
-    for (const {code} of await this.storage.inventory()) {
-      const data = await this.storage.read(code);
+    for (const {code,status} of await this.storage.inventory({details:true})) {
+      if (!['COMPLETE','ABANDONED'].includes(status)) continue;
+      const data = await this.readRoom(code);
       if (!['COMPLETE','ABANDONED'].includes(data?.room.status)) continue;
       if (!data.archive?.record) fail('ARCHIVE_UNAVAILABLE',`Archive ${code} needs administrator attention`,409);
       let text;

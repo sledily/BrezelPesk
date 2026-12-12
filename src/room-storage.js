@@ -1,4 +1,4 @@
-import { mkdir, readFile, open, rename } from 'node:fs/promises';
+import { mkdir, readFile, open, rename, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { RoomError } from './rooms.js';
 
@@ -33,13 +33,20 @@ export class FileRoomStorage {
     try { return JSON.parse(await readFile(join(this.directory, `${code}.json`), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   }
-  async inventory() {
-    const { readdir } = await import('node:fs/promises');
-    const rows = [];
+  async *records() {
     for (const file of await readdir(this.directory)) {
       if (!/^[A-Z2-9]{6}\.json$/.test(file)) continue;
       const code = file.slice(0, -5), data = await this.read(code);
-      rows.push({ code, bytes: allocatedBytes(data, this.limits), counts_as_game: !['CANCELLED', 'DELETED'].includes(data.room.status) });
+      if (data) yield { code, data };
+    }
+  }
+  async inventory({ details = false } = {}) {
+    const rows = [];
+    for await (const {code, data} of this.records()) {
+      rows.push({ code, bytes: allocatedBytes(data, this.limits), counts_as_game: !['CANCELLED', 'DELETED'].includes(data.room.status),
+        ...(details ? {name: data.room.name ?? `Game ${code}`, status: data.room.status,
+          ended_at: data.room.ended_at ?? null, deleted_at: data.room.deleted_at ?? null,
+          archive_status: data.archive?.status ?? null, archive_attempts: data.archive?.attempts ?? 0} : {}) });
     }
     return rows;
   }
@@ -60,8 +67,25 @@ export class FileRoomStorage {
     this.tail = task.catch(() => {}); return task;
   }
   async pendingArchives() {
-    const rows = await this.inventory(), pending = [];
-    for (const row of rows) if ((await this.read(row.code)).archive?.status === 'pending') pending.push(row);
+    const pending = [];
+    for await (const {code, data} of this.records()) if (data.archive?.status === 'pending') pending.push({code});
+    return pending;
+  }
+  async pendingDeadlines() {
+    const pending = [];
+    for await (const {code, data} of this.records()) {
+      const deadline = data.room.committed_state?.pending_resignation?.deadline;
+      if (data.room.status === 'ACTIVE' && deadline) pending.push({code, deadline});
+    }
+    return pending;
+  }
+  async pendingNotifications() {
+    const pending = [];
+    for await (const {code, data} of this.records()) {
+      for (const [person, job] of Object.entries(data.notifications?.jobs ?? {})) {
+        if (job?.status === 'pending') pending.push({code, person});
+      }
+    }
     return pending;
   }
   async close() { await this.tail; }
@@ -93,7 +117,15 @@ export class PostgresRoomStorage {
   async snapshot(code, version = null) {
     return (await this.pool.query('SELECT version, CASE WHEN version=$2 THEN NULL ELSE data END AS data FROM dendarv_rooms WHERE code=$1', [code, version])).rows[0] ?? null;
   }
-  async inventory() { return (await this.pool.query("SELECT code, allocated_bytes AS bytes, (data->'room'->>'status' NOT IN ('CANCELLED','DELETED')) AS counts_as_game FROM dendarv_rooms")).rows; }
+  async inventory({ details = false } = {}) {
+    return (await this.pool.query(`SELECT code, allocated_bytes AS bytes,
+      (data->'room'->>'status' NOT IN ('CANCELLED','DELETED')) AS counts_as_game
+      ${details ? `, COALESCE(data->'room'->>'name', 'Game ' || code) AS name,
+        data->'room'->>'status' AS status, data->'room'->>'ended_at' AS ended_at,
+        data->'room'->>'deleted_at' AS deleted_at, data->'archive'->>'status' AS archive_status,
+        COALESCE((data->'archive'->>'attempts')::integer, 0) AS archive_attempts` : ''}
+      FROM dendarv_rooms`)).rows;
+  }
   async transact(code, fn) {
     const client = await this.pool.connect();
     let broken = false;
@@ -127,6 +159,19 @@ export class PostgresRoomStorage {
     } finally { client.release(broken); }
   }
   async pendingArchives() { return (await this.pool.query("SELECT code FROM dendarv_rooms WHERE data->'archive'->>'status'='pending'")).rows; }
+  async pendingDeadlines() {
+    return (await this.pool.query(`SELECT code,
+      data#>>'{room,committed_state,pending_resignation,deadline}' AS deadline
+      FROM dendarv_rooms WHERE data->'room'->>'status'='ACTIVE'
+      AND data#>>'{room,committed_state,pending_resignation,deadline}' IS NOT NULL`)).rows;
+  }
+  async pendingNotifications() {
+    return (await this.pool.query(`SELECT r.code, job.key AS person
+      FROM dendarv_rooms r CROSS JOIN LATERAL
+      jsonb_each(CASE WHEN jsonb_typeof(r.data#>'{notifications,jobs}')='object'
+        THEN r.data#>'{notifications,jobs}' ELSE '{}'::jsonb END) AS job
+      WHERE job.value->>'status'='pending'`)).rows;
+  }
   async close() { await this.pool.end(); }
 }
 
