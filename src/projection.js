@@ -17,6 +17,7 @@ export function projectForPlayer(state, viewer, { revealComplete = state.status 
     const ownsView = player === viewer || revealComplete;
     const courtIds = state.players[player].court_noble_ids;
     if (!ownsView) {
+      delete view.players[player].stockpile_instructions;
       view.players[player].court_noble_ids = hiddenCards(courtIds.length);
       for (const nobleId of courtIds) delete view.nobles_by_id[nobleId];
     }
@@ -40,6 +41,12 @@ export function projectForPlayer(state, viewer, { revealComplete = state.status 
         },
       };
     }
+    if (event.type === 'ResignedNoblesReturned' && !revealComplete) return {...event,payload:{player:event.payload.player,returned_count:event.payload.noble_ids.length}};
+    if (event.type === 'DefeatedCourtClaimed' && event.payload.victor !== viewer && !revealComplete) {
+      const {captured_ids,...payload}=event.payload;
+      if(payload.chronicle) payload.chronicle={...payload.chronicle,text:payload.chronicle.public_text};
+      return {...event,payload};
+    }
     if (event.type === "DefeatedCourtDispersed" && event.payload.defeated_player !== viewer && !revealComplete) {
       return { ...event, payload: { defeated_player: event.payload.defeated_player,
         returned_count: event.payload.noble_ids?.length ?? event.payload.returned_count ?? 0 } };
@@ -48,13 +55,16 @@ export function projectForPlayer(state, viewer, { revealComplete = state.status 
     if (event.visibility === "PUBLIC" || event.visibility === viewer || revealComplete) return event;
     const entry = event.payload.chronicle;
     const chronicle = entry?.public_text ? { player: entry.player, section: entry.section, text: entry.public_text } : null;
-    return { ...event, payload: { hidden: true, ...(chronicle ? { chronicle } : {}) } };
+    // The price already appears in the public Rec(n) [XX] entry. Expose
+    // it numerically for replay without revealing the drawn Noble.
+    const price = event.type === "NobleRecruited" && chronicle ? {cost:event.payload.cost} : {};
+    return { ...event, payload: { hidden: true, ...price, ...(chronicle ? { chronicle } : {}) } };
   });
   return view;
 }
 
 export function projectSpectator(state) {
-  return projectForPlayer(state, null);
+  return projectForPlayer(state, null, { revealComplete: false });
 }
 
 export function playerName(player) {
